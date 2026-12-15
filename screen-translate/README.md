@@ -8,6 +8,12 @@
 - 单击悬浮窗复制，双击/右键关闭，托盘管理
 - 多免费翻译引擎自动降级 + 结果缓存
 
+## 热键设置与防冲突
+- 托盘 →「热键设置」打开可视化面板：点击热键按钮后按下新组合，自动保存并即时生效（无需重启）
+- 面板会提示与另一功能热键重复、或与常见软件快捷键（Ctrl+Q/Ctrl+W 等）冲突
+- 内置单实例互斥锁，重复启动自动退出，避免多实例抢占热键
+- 建议用带修饰键且少占用的组合，如 Alt+Q / Ctrl+Shift+Q / Alt+Shift+T
+
 ## 运行
 pip install keyboard pyperclip pillow pystray
 （可选）pip install rapidocr_onnxruntime
