@@ -1,6 +1,6 @@
 {
   "target": "中文",
-  "hotkey_select": "ctrl+shift+t",
+  "hotkey_select": "ctrl+q",
   "hotkey_area": "ctrl+shift+s",
   "show_seconds": 12,
   "font_size": 20,

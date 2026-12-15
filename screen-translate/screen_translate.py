@@ -22,7 +22,7 @@ CONFIG_PATH = os.path.join(APP_DIR, "translate_config.json")
 # ---------- 配置 ----------
 DEFAULT_CONFIG = {
     "target": "中文",
-    "hotkey_select": "ctrl+shift+t",
+    "hotkey_select": "ctrl+q",
     "hotkey_area": "ctrl+shift+s",
     "show_seconds": 12,
     "font_size": 20,
@@ -456,7 +456,7 @@ def _esc_handler():
 
 def setup_hotkeys():
     import keyboard
-    keyboard.add_hotkey(CFG.get("hotkey_select", "ctrl+shift+t"),
+    keyboard.add_hotkey(CFG.get("hotkey_select", "ctrl+q"),
                         hotkey_copy_selection, suppress=False)
     keyboard.add_hotkey(CFG.get("hotkey_area", "ctrl+shift+s"),
                         begin_selection, suppress=False)
@@ -486,7 +486,7 @@ def setup_tray():
             open_settings()
 
         menu = pystray.Menu(
-            item("取词翻译 (Ctrl+Shift+T)", lambda i, _: hotkey_copy_selection()),
+            item("取词翻译 (Ctrl+Q)", lambda i, _: hotkey_copy_selection()),
             item("屏幕框选 (Ctrl+Shift+S)", lambda i, _: begin_selection()),
             pystray.Menu.SEPARATOR,
             item("设置", on_settings),
