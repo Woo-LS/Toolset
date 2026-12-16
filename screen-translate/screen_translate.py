@@ -612,11 +612,10 @@ def _do_begin_select():
     """工作线程：全屏截图（较慢），完成后交主线程建窗绘制。"""
     try:
         shot = ImageGrab.grab().convert("RGB")
-        # 预生成暗化底图，鼠标移动时直接复用，避免每次全屏合成
-        dark = Image.new("RGBA", shot.size, (15, 16, 35, 110))
+        # 不做暗化覆盖：遮罩窗口显示原始画面，框内文字清晰可见。
+        # 预先转成 RGBA 复用，避免每次鼠标移动都做全屏转换。
         base_rgba = shot.convert("RGBA")
-        dimmed = Image.alpha_composite(base_rgba, dark)
-        ui_queue.put(("begin_select_done", shot, dimmed))
+        ui_queue.put(("begin_select_done", shot, base_rgba))
     except Exception as e:
         state["selecting"] = False
         ui_queue.put(("popup", "屏幕框选", "截图失败：" + str(e)[:40], "", "error", get_cursor()))
@@ -692,20 +691,21 @@ def _on_settings_click(key):
 
 
 def draw_overlay():
-    # 复用已生成好的暗化底图，只在其副本上画选区，避免每次鼠标移动
+    # 复用原始画面底图，只在其副本上画选区边框，避免每次鼠标移动
     # 都转换/合成整屏 RGBA（1920x1080 下这是主要卡顿来源）。
-    dimmed = state.get("dimmed_base")
-    if dimmed is None or not state.get("overlay_hwnd"):
+    # 关键：不做任何暗化/白色覆盖，框内保持原样，能清楚看到要框选的文字。
+    base = state.get("dimmed_base")
+    if base is None or not state.get("overlay_hwnd"):
         return
-    img = dimmed.copy()
+    img = base.copy()
     d = ImageDraw.Draw(img)
     a = state.get("sel_start")
     b = state.get("sel_end")
     if a and b:
         x1, y1 = min(a[0], b[0]), min(a[1], b[1])
         x2, y2 = max(a[0], b[0]), max(a[1], b[1])
-        d.rectangle([x1, y1, x2, y2], fill=(255, 255, 255, 0),
-                    outline=(107, 91, 255, 255), width=2)
+        # 只画边框，不填充（fill=None），框内是原始画面、文字清晰可见
+        d.rectangle([x1, y1, x2, y2], outline=(107, 91, 255, 255), width=2)
         d.rectangle([x1, y1, x2, y2], outline=(255, 255, 255, 180), width=1)
         label = "%d x %d" % (x2 - x1, y2 - y1)
         d.rounded_rectangle([x1, max(0, y1 - 30), x1 + 110, y1 - 4],
@@ -717,8 +717,13 @@ def draw_overlay():
         hint = ("拖拽截取要翻译的画面（自动保存截图）"
                 if state.get("select_mode") == "shot"
                 else "拖拽框选要翻译的文字区域")
-        d.text((mx + 18, my + 18), hint,
-               font=font(16, True), fill=(255, 255, 255, 255))
+        # 给提示文字加深色底，保证在任何背景上都看得清
+        f = font(16, True)
+        tw = d.textlength(hint, font=f)
+        d.rounded_rectangle([mx + 10, my + 12, mx + 20 + tw, my + 42],
+                            radius=6, fill=(20, 20, 50, 200))
+        d.text((mx + 18, my + 18), hint, font=f,
+               fill=(255, 255, 255, 255))
     W.show_pil(state["overlay_hwnd"], img, 0, 0, alpha=255)
 
 
