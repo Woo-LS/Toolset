@@ -89,10 +89,19 @@ Write-Output $result.Text
     script_path = os.path.join(tempfile.gettempdir(), "_ocr_win.ps1")
     with open(script_path, "w", encoding="utf-8") as f:
         f.write(ps_script)
+    # 隐藏 PowerShell 控制台窗口：否则每次 OCR 都会闪出一个黑框，体验很差。
+    # CREATE_NO_WINDOW + STARTUPINFO(SW_HIDE) 双保险，兼容不同 Python 版本。
+    kwargs = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        kwargs["startupinfo"] = si
     r = subprocess.run(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
          "-File", script_path, "-path", tmp],
-        capture_output=True, timeout=30,
+        capture_output=True, timeout=30, **kwargs,
     )
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode("gbk", "replace")[:200])
