@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>图片压缩工具 · 本地批量处理</title>
+<style>
+  :root {
+    --bg: #f5f6fa;
+    --surface: #ffffff;
+    --surface-2: #f8f9fc;
+    --border: #e5e8ef;
+    --text: #1c2033;
+    --text-2: #6b7288;
+    --accent: #5b5bd6;
+    --accent-hover: #4a4ac4;
+    --accent-soft: #eeeeff;
+    --good: #0f9960;
+    --good-soft: #e6f7ef;
+    --warn: #d97706;
+    --warn-soft: #fff5e6;
+    --danger: #d64545;
+    --shadow: 0 1px 3px rgba(20, 24, 40, .06), 0 8px 24px rgba(20, 24, 40, .05);
+    --radius: 14px;
+  }
+  [data-theme="dark"] {
+    --bg: #101218;
+    --surface: #191c25;
+    --surface-2: #21252f;
+    --border: #2d3240;
+    --text: #e8ebf2;
+    --text-2: #9aa2b4;
+    --accent: #8b8bf5;
+    --accent-hover: #a0a0ff;
+    --accent-soft: #262640;
+    --good: #4ade80;
+    --good-soft: #173326;
+    --warn: #fbbf24;
+    --warn-soft: #3a2e14;
+    --danger: #f87171;
+    --shadow: 0 1px 3px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 20px 64px; }
+
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
+  .logo {
+    width: 44px; height: 44px; border-radius: 12px; flex: 0 0 auto;
+    background: linear-gradient(135deg, var(--accent), #8a5bd6);
+    display: grid; place-items: center; color: #fff; font-size: 22px;
+    box-shadow: 0 6px 16px rgba(91,91,214,.28);
+  }
+  h1 { font-size: 21px; margin: 0; letter-spacing: -.3px; }
+  .sub { color: var(--text-2); font-size: 13px; margin-top: 2px; }
+  .theme-btn {
+    margin-left: auto; background: var(--surface); color: var(--text-2);
+    border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px;
+    cursor: pointer; font-size: 13px; transition: .18s;
+  }
+  .theme-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+  }
+
+  /* 设置区 */
+  .settings { padding: 20px 22px; margin-bottom: 16px; }
+  .settings-title { font-size: 13px; font-weight: 700; color: var(--text-2); margin-bottom: 16px; letter-spacing: .5px; }
+  .grid-settings { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 22px; }
+  @media (max-width: 820px) { .grid-settings { grid-template-columns: 1fr; gap: 18px; } }
+  .field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+  .field .hint { font-size: 11px; color: var(--text-2); margin-top: 6px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .range-head { display: flex; justify-content: space-between; align-items: center; }
+  .val { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .check { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 12px; color: var(--text-2); cursor: pointer; }
+  .check input { accent-color: var(--accent); }
+  .presets { display: flex; gap: 6px; margin-top: 10px; }
+  .preset {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+    border-radius: 7px; padding: 4px 10px; font-size: 12px; cursor: pointer; transition: .15s;
+  }
+  .preset:hover, .preset.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  select, input[type="number"] {
+    width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--text); font-size: 13px; outline: none;
+  }
+  select:focus, input[type="number"]:focus { border-color: var(--accent); }
+  .suffix-wrap { position: relative; }
+  .suffix-wrap span { position: absolute; right: 11px; top: 9px; font-size: 12px; color: var(--text-2); pointer-events: none; }
+  .suffix-wrap input { padding-right: 38px; }
+
+  /* 拖放区 */
+  .drop {
+    border: 2px dashed var(--border); border-radius: var(--radius); background: var(--surface);
+    padding: 34px 20px; text-align: center; cursor: pointer; transition: .2s; margin-bottom: 16px;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .drop-icon { font-size: 30px; line-height: 1; }
+  .drop-main { margin-top: 10px; font-weight: 600; font-size: 15px; }
+  .drop-sub { color: var(--text-2); font-size: 12px; margin-top: 4px; }
+
+  /* 工具栏 */
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 14px 18px; margin-bottom: 16px;
+  }
+  .stats { font-size: 13px; color: var(--text-2); margin-right: auto; }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 9px; padding: 9px 15px; font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: .16s; white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
+  .btn.dirty { box-shadow: 0 0 0 3px var(--warn-soft); border-color: var(--warn); }
+
+  /* 结果列表 */
+  .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(246px, 1fr)); gap: 14px; }
+  .item { overflow: hidden; display: flex; flex-direction: column; }
+  .thumb {
+    position: relative; height: 150px; background: var(--surface-2); overflow: hidden;
+    display: grid; place-items: center;
+  }
+  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .2s; }
+  .thumb .after { opacity: 0; }
+  .thumb:hover .after { opacity: 1; }
+  .thumb .tag {
+    position: absolute; top: 8px; left: 8px; z-index: 2; font-size: 10px; font-weight: 700;
+    background: rgba(20,24,40,.72); color: #fff; padding: 3px 7px; border-radius: 5px;
+  }
+  .thumb .swap {
+    position: absolute; bottom: 8px; right: 8px; z-index: 2; font-size: 10px;
+    background: rgba(20,24,40,.72); color: #fff; padding: 3px 7px; border-radius: 5px;
+  }
+  .body { padding: 13px 14px 14px; display: flex; flex-direction: column; gap: 9px; flex: 1; }
+  .name { font-size: 13px; font-weight: 600; word-break: break-all; line-height: 1.4; }
+  .sizes { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text-2); }
+  .sizes .now { font-size: 16px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .sizes del { font-variant-numeric: tabular-nums; }
+  .badge {
+    align-self: flex-start; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 20px;
+  }
+  .badge.good { background: var(--good-soft); color: var(--good); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge.err { background: var(--warn-soft); color: var(--danger); }
+  .item .btn { width: 100%; padding: 7px; font-size: 12px; margin-top: auto; }
+  .empty { text-align: center; color: var(--text-2); font-size: 13px; padding: 46px 10px; }
+  .empty .big { font-size: 34px; opacity: .45; margin-bottom: 8px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px);
+    background: #202433; color: #fff; padding: 11px 18px; border-radius: 10px;
+    font-size: 13px; opacity: 0; pointer-events: none; transition: .25s; z-index: 99;
+    box-shadow: 0 8px 24px rgba(0,0,0,.2);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  footer { text-align: center; color: var(--text-2); font-size: 12px; margin-top: 30px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">◫</div>
+    <div>
+      <h1>图片压缩工具</h1>
+      <div class="sub">批量压缩 · 格式转换 · 尺寸缩放 · 全程本地处理</div>
+    </div>
+    <button class="theme-btn" id="themeBtn" title="切换主题">🌙 深色</button>
+  </header>
+
+  <section class="card settings">
+    <div class="settings-title">压缩设置</div>
+    <div class="grid-settings">
+      <div class="field">
+        <div class="range-head"><label>压缩质量</label><span class="val" id="qualityVal">75%</span></div>
+        <input type="range" id="quality" min="10" max="100" value="75" />
+        <div class="presets">
+          <button class="preset" data-q="88">轻度 · 88%</button>
+          <button class="preset active" data-q="75">均衡 · 75%</button>
+          <button class="preset" data-q="50">极限 · 50%</button>
+        </div>
+        <div class="hint">PNG / GIF 通过减少颜色数压缩；质量越低色数越少、体积越小</div>
+        <label class="check"><input type="checkbox" id="dither" checked /> 抖动优化（减少色块感，PNG / GIF）</label>
+      </div>
+      <div class="field">
+        <label for="format">输出格式</label>
+        <select id="format">
+          <option value="auto">保持原格式</option>
+          <option value="image/jpeg">JPEG（体积更小，无透明）</option>
+          <option value="image/webp">WebP（推荐，体积更小）</option>
+          <option value="image/png">PNG（无损，保留透明）</option>
+          <option value="image/gif">GIF（保留动画，颜色数受限）</option>
+        </select>
+        <div class="hint">GIF 保持动画；转 JPEG 时透明区域会填充为白色</div>
+      </div>
+      <div class="field">
+        <label for="maxSize">最大边长</label>
+        <div class="suffix-wrap">
+          <input type="number" id="maxSize" min="1" placeholder="不限制" />
+          <span>px</span>
+        </div>
+        <div class="hint">按等比缩放，例如填 1920 可限制最长边</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="drop" id="drop">
+    <div class="drop-icon">⬆️</div>
+    <div class="drop-main">点击选择图片，或拖拽到此处</div>
+    <div class="drop-sub">支持 JPG / PNG / WebP / GIF / BMP 等，可一次选择多张 · GIF 保留动画 · 图片不会上传到任何服务器</div>
+    <input type="file" id="fileInput" accept="image/*" multiple hidden />
+  </div>
+
+  <section class="card toolbar">
+    <div class="stats" id="stats">尚未添加图片</div>
+    <button class="btn" id="clearBtn" disabled>清空列表</button>
+    <button class="btn" id="zipBtn" disabled>下载全部 (ZIP)</button>
+    <button class="btn primary" id="runBtn" disabled>开始压缩</button>
+  </section>
+
+  <div class="list" id="list">
+    <div class="empty"><div class="big">🖼️</div>添加图片后，压缩结果会显示在这里</div>
+  </div>
+
+  <footer>所有处理均在你的浏览器本地完成 · 关闭页面后数据不会留存</footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { items: [], dirty: true, webpOK: false };
+  var qualityEl = $("quality"), formatEl = $("format"), maxEl = $("maxSize");
+
+  // 检测 WebP 编码支持
+  try {
+    var c = document.createElement("canvas"); c.width = c.height = 1;
+    state.webpOK = c.toDataURL("image/webp").indexOf("data:image/webp") === 0;
+  } catch (e) { state.webpOK = false; }
+  if (!state.webpOK) {
+    var opt = formatEl.querySelector('option[value="image/webp"]');
+    opt.disabled = true; opt.textContent = "WebP（当前浏览器不支持）";
+  }
+
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(t._timer); t._timer = setTimeout(function () { t.classList.remove("show"); }, 2400);
+  }
+
+  function fmt(bytes) {
+    if (bytes == null) return "—";
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / 1048576).toFixed(2) + " MB";
+  }
+
+  function safeName(name, mime) {
+    var base = name.replace(/\.[^.]+$/, "");
+    var ext = mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp"
+      : mime === "image/png" ? "png" : mime === "image/gif" ? "gif" : "img";
+    return base + "_compressed." + ext;
+  }
+
+  // ---------- 载入图片 ----------
+  function loadBitmap(file) {
+    if (window.createImageBitmap) {
+      return createImageBitmap(file, { imageOrientation: "from-image" }).catch(function () { return viaImage(file); });
+    }
+    return viaImage(file);
+  }
+  function viaImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("无法解码该图片")); };
+      img.src = url;
+    });
+  }
+
+  function addFiles(files) {
+    var arr = Array.prototype.slice.call(files).filter(function (f) { return /^image\//.test(f.type); });
+    if (!arr.length) { toast("请选择图片文件"); return; }
+    var pending = arr.length;
+    arr.forEach(function (file) {
+      if (file.size > 50 * 1024 * 1024) { toast(file.name + " 超过 50MB，已跳过"); if (--pending === 0) render(); return; }
+      loadBitmap(file).then(function (bm) {
+        var item = {
+          id: Date.now() + Math.random(), file: file, bm: bm, gif: null,
+          srcUrl: URL.createObjectURL(file), name: file.name, originalSize: file.size,
+          outName: null, blob: null, outUrl: null, status: "ready", error: null
+        };
+        // GIF：额外解码出所有帧，供保留动画导出
+        if (file.type === "image/gif" && window.GifCodec) {
+          return file.arrayBuffer().then(function (ab) {
+            try { item.gif = window.GifCodec.decodeGif(ab); } catch (e) { item.gifError = e.message; }
+            state.items.push(item);
+          }).catch(function () { state.items.push(item); }).then(function () { if (--pending === 0) render(); });
+        }
+        state.items.push(item);
+        if (--pending === 0) render();
+      }).catch(function (err) { toast(file.name + "：" + err.message); if (--pending === 0) render(); });
+    });
+  }
+
+  // ---------- PNG 有损压缩：调色板量化 ----------
+  function pngColorCount(q) {
+    if (q >= 100) return 0;                       // 100% 保持原色数
+    return Math.max(16, Math.round(16 + Math.pow(q / 100, 2) * 240)); // ~18–202 色
+  }
+  function quantize(imgData, maxColors, dither) {
+    if (!maxColors || maxColors >= 256) maxColors = 256;
+    var data = imgData.data, w = imgData.width, h = imgData.height;
+    var buckets = new Map(), i, key, e;
+    // 统计高频颜色（5bit 分桶），忽略全透明像素
+    for (i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+      e = buckets.get(key);
+      if (!e) { e = [0, 0, 0, 0]; buckets.set(key, e); }
+      e[0] += data[i]; e[1] += data[i + 1]; e[2] += data[i + 2]; e[3]++;
+    }
+    if (!buckets.size) return;
+    var top = Array.from(buckets.values()).sort(function (a, b) { return b[3] - a[3]; }).slice(0, maxColors);
+    var palette = top.map(function (e) {
+      return [Math.round(e[0] / e[3]), Math.round(e[1] / e[3]), Math.round(e[2] / e[3])];
+    });
+    var cache = new Map();
+    function nearest(r, g, b) {
+      var k = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+      var hit = cache.get(k);
+      if (hit !== undefined) return hit;
+      var best = 0, bd = Infinity, j, p, dr, dg, db, d;
+      for (j = 0; j < palette.length; j++) {
+        p = palette[j]; dr = r - p[0]; dg = g - p[1]; db = b - p[2];
+        d = dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
+        if (d < bd) { bd = d; best = j; }
+      }
+      cache.set(k, best);
+      return best;
+    }
+    function clamp(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+    function push(x, y, er, eg, eb) {
+      if (x < 0 || x >= w || y < 0 || y >= h) return;
+      var p = (y * w + x) * 4;
+      data[p] = clamp(data[p] + er); data[p + 1] = clamp(data[p + 1] + eg); data[p + 2] = clamp(data[p + 2] + eb);
+    }
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        i = (y * w + x) * 4;
+        var r = data[i], g = data[i + 1], b = data[i + 2];
+        var p = palette[nearest(r, g, b)];
+        data[i] = p[0]; data[i + 1] = p[1]; data[i + 2] = p[2];
+        if (dither) {
+          var er = r - p[0], eg = g - p[1], eb = b - p[2];
+          if (x + 1 < w) push(x + 1, y, er * 0.4375, eg * 0.4375, eb * 0.4375);
+          if (y + 1 < h) {
+            if (x > 0) push(x - 1, y + 1, er * 0.1875, eg * 0.1875, eb * 0.1875);
+            push(x, y + 1, er * 0.3125, eg * 0.3125, eb * 0.3125);
+            if (x + 1 < w) push(x + 1, y + 1, er * 0.0625, eg * 0.0625, eb * 0.0625);
+          }
+        }
+      }
+    }
+  }
+
+  // ---------- GIF 编解码（无外部依赖，内嵌）----------
+  /* GIF 解码 / 编码（无外部依赖，供网页版内嵌用） */
+  (function (root) {
+    "use strict";
+  
+    function u16(a, p) { return a[p] | (a[p + 1] << 8); }
+  
+    // ---------- LZW 解码 ----------
+    function lzwDecode(minCodeSize, bytes, expected) {
+      var clear = 1 << minCodeSize, eoi = clear + 1;
+      var dict = [], codeSize = minCodeSize + 1, next = eoi + 1, prev = null;
+      var out = [], total = 0, bit = 0;
+      function reset() {
+        dict = [];
+        for (var i = 0; i < clear; i++) dict[i] = [i];
+        dict[clear] = null; dict[eoi] = null;
+        codeSize = minCodeSize + 1; next = eoi + 1; prev = null;
+      }
+      reset();
+      var maxBits = bytes.length * 8;
+      while (bit + codeSize <= maxBits && total < expected) {
+        var code = 0;
+        for (var b = 0; b < codeSize; b++) {
+          code |= ((bytes[bit >> 3] >> (bit & 7)) & 1) << b;
+          bit++;
+        }
+        if (code === clear) { reset(); continue; }
+        if (code === eoi) break;
+        var entry;
+        if (code < next && dict[code]) entry = dict[code];
+        else if (code === next && prev) entry = prev.concat([prev[0]]);
+        else break;
+        for (var j = 0; j < entry.length && total < expected; j++) out[total++] = entry[j];
+        if (prev && next < 4096) {
+          dict[next++] = prev.concat([entry[0]]);
+          if (next >= (1 << codeSize) && codeSize < 12) codeSize++;
+        }
+        prev = entry;
+      }
+      return out;
+    }
+  
+    // ---------- 读取子块 ----------
+    function subBlocks(buf, pos) {
+      var chunks = [], size;
+      while (pos < buf.length && (size = buf[pos++]) !== 0) {
+        chunks.push(buf.subarray(pos, pos + size)); pos += size;
+      }
+      return { chunks: chunks, pos: pos };
+    }
+  
+    // ---------- GIF 解码 ----------
+    // 返回 { w, h, loop, frames:[{ rgba:Uint8ClampedArray(整幅), delay:毫秒 }] }
+    function decodeGif(arrayBuffer) {
+      var buf = new Uint8Array(arrayBuffer);
+      if (buf.length < 13) throw new Error("不是有效的 GIF");
+      var sig = String.fromCharCode(buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
+      if (sig !== "GIF87a" && sig !== "GIF89a") throw new Error("不是有效的 GIF");
+      var W = u16(buf, 6), H = u16(buf, 8), packed = buf[10], bgIndex = buf[11];
+      var p = 13, gct = null, gctSize = 0;
+      if (packed & 0x80) {
+        gctSize = 2 << (packed & 7); // 2^(N+1)
+        gct = buf.subarray(p, p + gctSize * 3); p += gctSize * 3;
+      }
+  
+      // 画布：整幅 RGBA，初始为背景色
+      var canvas = new Uint8ClampedArray(W * H * 4);
+      if (gct && bgIndex < gctSize) {
+        var bo = bgIndex * 3;
+        for (var q = 0; q < W * H; q++) {
+          canvas[q * 4] = gct[bo]; canvas[q * 4 + 1] = gct[bo + 1]; canvas[q * 4 + 2] = gct[bo + 2]; canvas[q * 4 + 3] = 255;
+        }
+      }
+  
+      var frames = [], loop = 0;
+      var gce = { disposal: 0, delay: 10, transparent: -1 };
+      var prevDisposal = 0, prevRect = null, saved = null;
+  
+      function clearRect(rect, useBg) {
+        if (!rect) return;
+        for (var y = rect.top; y < rect.top + rect.h; y++) {
+          if (y < 0 || y >= H) continue;
+          for (var x = rect.left; x < rect.left + rect.w; x++) {
+            if (x < 0 || x >= W) continue;
+            var i = (y * W + x) * 4;
+            if (useBg && gct && bgIndex < gctSize) {
+              var bo = bgIndex * 3;
+              canvas[i] = gct[bo]; canvas[i + 1] = gct[bo + 1]; canvas[i + 2] = gct[bo + 2]; canvas[i + 3] = 255;
+            } else {
+              canvas[i] = 0; canvas[i + 1] = 0; canvas[i + 2] = 0; canvas[i + 3] = 0;
+            }
+          }
+        }
+      }
+  
+      while (p < buf.length) {
+        var marker = buf[p++];
+        if (marker === 0x3B) break; // trailer
+  
+        if (marker === 0x21) { // 扩展块
+          var label = buf[p++];
+          if (label === 0xF9) { // 图形控制扩展
+            var sz = buf[p++];
+            var pk = buf[p];
+            gce.disposal = (pk >> 2) & 7;
+            gce.delay = u16(buf, p + 1) || 10;
+            gce.transparent = (pk & 1) ? buf[p + 3] : -1;
+            p += sz;          // 跳过 packed + delay(2) + transparent 共 4 字节
+            if (buf[p] === 0) p++; // 跳过 terminator
+          } else if (label === 0xFF) { // 应用扩展
+            var sz2 = buf[p++];
+            var app = String.fromCharCode.apply(null, buf.subarray(p, p + sz2)); p += sz2;
+            var sb = subBlocks(buf, p); p = sb.pos;
+            if (app === "NETSCAPE2.0" && sb.chunks.length && sb.chunks[0].length >= 3) {
+              loop = sb.chunks[0][1] | (sb.chunks[0][2] << 8);
+            }
+          } else {
+            p = subBlocks(buf, p).pos;
+          }
+          continue;
+        }
+  
+        if (marker === 0x2C) { // 图像描述符
+          var left = u16(buf, p), top = u16(buf, p + 2), iw = u16(buf, p + 4), ih = u16(buf, p + 6);
+          var ipk = buf[p + 8]; p += 9;
+          var table = gct, tableSize = gctSize;
+          if (ipk & 0x80) {
+            tableSize = 2 << (ipk & 7);
+            table = buf.subarray(p, p + tableSize * 3); p += tableSize * 3;
+          }
+          var interlace = !!(ipk & 0x40);
+          var minCode = buf[p++];
+          var blocks = subBlocks(buf, p); p = blocks.pos;
+          var len = 0, ci;
+          for (ci = 0; ci < blocks.chunks.length; ci++) len += blocks.chunks[ci].length;
+          var data = new Uint8Array(len), off = 0;
+          for (ci = 0; ci < blocks.chunks.length; ci++) { data.set(blocks.chunks[ci], off); off += blocks.chunks[ci].length; }
+          var idx = lzwDecode(minCode, data, iw * ih);
+  
+          // 应用上一帧的 disposal
+          if (prevDisposal === 2) clearRect(prevRect, false);
+          else if (prevDisposal === 3 && saved) canvas.set(saved);
+          if (gce.disposal === 3) saved = canvas.slice();
+  
+          // 交错行顺序：0,8,16,... / 4,12,... / 2,6,... / 1,3,...
+          var rowOrder = [];
+          if (interlace) {
+            var starts = [0, 4, 2, 1], steps = [8, 8, 4, 2], s, yy;
+            for (s = 0; s < 4; s++) for (yy = starts[s]; yy < ih; yy += steps[s]) rowOrder.push(yy);
+          } else {
+            for (yy = 0; yy < ih; yy++) rowOrder.push(yy);
+          }
+          for (var ri = 0; ri < ih; ri++) {
+            var sy = rowOrder[ri], dy = top + sy;
+            if (dy < 0 || dy >= H) continue;
+            for (var x = 0; x < iw; x++) {
+              var dx = left + x;
+              if (dx < 0 || dx >= W) continue;
+              var color = idx[ri * iw + x];
+              if (color === gce.transparent) continue;
+              if (!table || color >= tableSize) continue;
+              var co = color * 3, di = (dy * W + dx) * 4;
+              canvas[di] = table[co]; canvas[di + 1] = table[co + 1]; canvas[di + 2] = table[co + 2]; canvas[di + 3] = 255;
+            }
+          }
+          frames.push({ rgba: canvas.slice(), delay: gce.delay * 10 });
+          prevDisposal = gce.disposal;
+          prevRect = { left: left, top: top, w: iw, h: ih };
+          gce = { disposal: 0, delay: 10, transparent: -1 };
+          continue;
+        }
+        // 未知 marker：尽量跳过
+        if (marker !== 0x21 && marker !== 0x2C && marker !== 0x3B) break;
+      }
+      return { w: W, h: H, loop: loop, frames: frames };
+    }
+  
+    // ---------- BitWriter ----------
+    function BitWriter() { this.bytes = []; this.acc = 0; this.n = 0; }
+    BitWriter.prototype.write = function (code, size) {
+      this.acc |= (code << this.n);
+      this.n += size;
+      while (this.n >= 8) {
+        this.bytes.push(this.acc & 0xFF);
+        this.acc >>>= 8;
+        this.n -= 8;
+      }
+    };
+    BitWriter.prototype.finish = function () {
+      if (this.n > 0) { this.bytes.push(this.acc & 0xFF); this.acc = 0; this.n = 0; }
+      return this.bytes;
+    };
+  
+    // ---------- LZW 编码（对齐 omggif 成熟实现）----------
+    function lzwEncode(minCodeSize, indices) {
+      var clear = 1 << minCodeSize, mask = clear - 1, eoi = clear + 1;
+      var next = eoi + 1, codeSize = minCodeSize + 1;
+      var cur = 0, shift = 0, bytes = [];
+      function emit(c) {
+        cur |= c << shift; shift += codeSize;
+        while (shift >= 8) { bytes.push(cur & 0xFF); cur >>>= 8; shift -= 8; }
+      }
+      var ib = indices[0] & mask;
+      var table = {};
+      emit(clear);
+      for (var i = 1; i < indices.length; i++) {
+        var k = indices[i] & mask;
+        var key = (ib << 8) | k;
+        var code = table[key];
+        if (code === undefined) {
+          emit(ib);
+          if (next === 4096) {
+            emit(clear); next = eoi + 1; codeSize = minCodeSize + 1; table = {};
+          } else {
+            if (next >= (1 << codeSize)) codeSize++;
+            table[key] = next++;
+          }
+          ib = k;
+        } else {
+          ib = code;
+        }
+      }
+      emit(ib);
+      emit(eoi);
+      if (shift > 0) bytes.push(cur & 0xFF);
+      return bytes;
+    }
+  
+    // ---------- 全局调色板 ----------
+    function buildPalette(frames, maxColors, hasTrans) {
+      var buckets = new Map(), i, f, d, key, e;
+      for (f = 0; f < frames.length; f++) {
+        d = frames[f].rgba;
+        for (i = 0; i < d.length; i += 4) {
+          if (d[i + 3] < 128) continue;
+          key = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3);
+          e = buckets.get(key);
+          if (!e) { e = [0, 0, 0, 0]; buckets.set(key, e); }
+          e[0] += d[i]; e[1] += d[i + 1]; e[2] += d[i + 2]; e[3]++;
+        }
+      }
+      var palette = hasTrans ? [[0, 0, 0]] : [];
+      var top = Array.from(buckets.values()).sort(function (a, b) { return b[3] - a[3]; })
+        .slice(0, Math.max(1, maxColors - palette.length));
+      for (i = 0; i < top.length; i++) {
+        e = top[i];
+        palette.push([Math.round(e[0] / e[3]), Math.round(e[1] / e[3]), Math.round(e[2] / e[3])]);
+      }
+      return palette;
+    }
+  
+    function frameIndices(rgba, palette, transIndex, dither) {
+      var w = rgba.length / 4;
+      var data = new Uint8ClampedArray(rgba); // 抖动会改写
+      var colors = palette.slice(1); // 亮度查找用（不含透明槽）
+      if (!colors.length || transIndex < 0) colors = palette;
+      var offset = (transIndex === 0) ? 1 : 0;
+      var cache = new Map();
+      function nearest(r, g, b) {
+        var k = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+        var hit = cache.get(k);
+        if (hit !== undefined) return hit;
+        var best = 0, bd = Infinity, j, p, dr, dg, db, dist;
+        for (j = 0; j < colors.length; j++) {
+          p = colors[j]; dr = r - p[0]; dg = g - p[1]; db = b - p[2];
+          dist = dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
+          if (dist < bd) { bd = dist; best = j; }
+        }
+        cache.set(k, best);
+        return best;
+      }
+      function cl(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+      function push(x, y, er, eg, eb) {
+        if (x < 0 || x >= w || y < 0 || y * 4 >= data.length) return;
+        var p = y * 4 + x * 4;
+        data[p] = cl(data[p] + er); data[p + 1] = cl(data[p + 1] + eg); data[p + 2] = cl(data[p + 2] + eb);
+      }
+      var idx = new Uint8Array(w), rows = Math.floor(data.length / 4 / w);
+      for (var y = 0; y < rows; y++) {
+        for (var x = 0; x < w; x++) {
+          var i = (y * w + x) * 4;
+          if (data[i + 3] < 128 || (transIndex === 0 && rgba[i + 3] < 128)) {
+            idx[x] = transIndex >= 0 ? transIndex : 0;
+            continue;
+          }
+          var r = data[i], g = data[i + 1], b = data[i + 2];
+          var bi = nearest(r, g, b);
+          idx[x] = bi + offset;
+          if (dither) {
+            var er = r - colors[bi][0], eg = g - colors[bi][1], eb = b - colors[bi][2];
+            if (x + 1 < w) push(x + 1, y, er * 0.4375, eg * 0.4375, eb * 0.4375);
+            if (y + 1 < rows) {
+              if (x > 0) push(x - 1, y + 1, er * 0.1875, eg * 0.1875, eb * 0.1875);
+              push(x, y + 1, er * 0.3125, eg * 0.3125, eb * 0.3125);
+              if (x + 1 < w) push(x + 1, y + 1, er * 0.0625, eg * 0.0625, eb * 0.0625);
+            }
+          }
+        }
+      }
+      return idx;
+    }
+  
+    // ---------- GIF 编码 ----------
+    // gif: {w,h,loop,frames:[{rgba,delay}]}, opts:{maxColors,dither}
+    function encodeGif(gif, opts) {
+      var W = gif.w, H = gif.h, frames = gif.frames;
+      if (!frames.length) throw new Error("GIF 没有帧");
+      var maxColors = Math.max(4, Math.min(256, opts.maxColors || 256));
+      var hasTrans = false, i;
+      for (i = 0; i < frames.length; i++) {
+        var d = frames[i].rgba;
+        for (var j = 3; j < d.length; j += 4) if (d[j] < 128) { hasTrans = true; break; }
+        if (hasTrans) break;
+      }
+      var transIndex = hasTrans ? 0 : -1;
+      var palette = buildPalette(frames, maxColors, hasTrans);
+      var tableSize = 2;
+      while (tableSize < palette.length) tableSize *= 2;
+      tableSize = Math.max(4, Math.min(256, tableSize));
+      while (palette.length < tableSize) palette.push([0, 0, 0]);
+      var bits = 1;
+      while ((1 << (bits + 1)) <= tableSize) bits++;
+      var minCodeSize = Math.max(2, bits);
+  
+      var out = [];
+      function byte(v) { out.push(v & 0xFF); }
+      function word(v) { byte(v); byte(v >> 8); }
+      function str(s) { for (i = 0; i < s.length; i++) byte(s.charCodeAt(i)); }
+  
+      str("GIF89a");
+      word(W); word(H);
+      byte(0x80 | ((bits - 1) & 7)); // GCT flag + size
+      byte(transIndex >= 0 ? transIndex : 0); // 背景色索引
+      byte(0);
+      for (i = 0; i < tableSize; i++) { byte(palette[i][0]); byte(palette[i][1]); byte(palette[i][2]); }
+  
+      // Netscape 循环扩展
+      str("\x21\xFF\x0BNETSCAPE2.0\x03\x01");
+      word(gif.loop || 0);
+      byte(0);
+  
+      for (var f = 0; f < frames.length; f++) {
+        var fr = frames[f];
+        // GCE：disposal=2（恢复背景），透明标记
+        byte(0x21); byte(0xF9); byte(0x04);
+        byte((2 << 2) | (transIndex >= 0 ? 1 : 0));
+        word(Math.max(1, Math.round(fr.delay / 10)));
+        byte(transIndex >= 0 ? transIndex : 0);
+        byte(0);
+        // 图像描述符
+        byte(0x2C); word(0); word(0); word(W); word(H); byte(0);
+        byte(minCodeSize);
+        var idx = frameIndices(fr.rgba, palette, transIndex, !!opts.dither);
+        var lzw = lzwEncode(minCodeSize, idx);
+        var pos = 0;
+        while (pos < lzw.length) {
+          var n = Math.min(255, lzw.length - pos);
+          byte(n);
+          for (var q = 0; q < n; q++) byte(lzw[pos + q]);
+          pos += n;
+        }
+        byte(0);
+      }
+      byte(0x3B);
+      return new Uint8Array(out);
+    }
+  
+    var api = { decodeGif: decodeGif, encodeGif: encodeGif, lzwDecode: lzwDecode, lzwEncode: lzwEncode };
+    if (typeof module !== "undefined" && module.exports) module.exports = api;
+    root.GifCodec = api;
+  })(typeof window !== "undefined" ? window : globalThis);
+
+  // ---------- 压缩 ----------
+  function targetMime(item) {
+    var f = formatEl.value;
+    if (f !== "auto") return f;
+    var t = item.file.type;
+    if (t === "image/jpeg" || t === "image/png" || t === "image/gif" || (t === "image/webp" && state.webpOK)) return t;
+    return "image/jpeg";
+  }
+
+  function gifColorCount(q) {
+    if (q >= 100) return 256;
+    return Math.max(16, Math.round(16 + Math.pow(q / 100, 2) * 240));
+  }
+  // 把 GIF 的每帧缩放到最大边长限制（用离屏 canvas 高质量缩放）
+  function scaleGif(gif, max) {
+    if (!max || (gif.w <= max && gif.h <= max)) return gif;
+    var r = Math.min(max / gif.w, max / gif.h);
+    var nw = Math.max(1, Math.round(gif.w * r)), nh = Math.max(1, Math.round(gif.h * r));
+    var cv = document.createElement("canvas"), src = document.createElement("canvas");
+    cv.width = nw; cv.height = nh; src.width = gif.w; src.height = gif.h;
+    var cctx = cv.getContext("2d"), sctx = src.getContext("2d");
+    cctx.imageSmoothingQuality = "high";
+    var frames = gif.frames.map(function (f) {
+      var im = new ImageData(new Uint8ClampedArray(f.rgba), gif.w, gif.h);
+      sctx.putImageData(im, 0, 0);
+      cctx.clearRect(0, 0, nw, nh);
+      cctx.drawImage(src, 0, 0, nw, nh);
+      return { rgba: cctx.getImageData(0, 0, nw, nh).data, delay: f.delay };
+    });
+    return { w: nw, h: nh, loop: gif.loop, frames: frames };
+  }
+
+  function compressOne(item) {
+    return new Promise(function (resolve) {
+      try {
+        var mime = targetMime(item);
+        // ---- GIF：保留动画 ----
+        if (mime === "image/gif") {
+          var gif = item.gif;
+          if (!gif || !gif.frames.length) {
+            item.status = "error"; item.error = item.gifError || "GIF 解码失败"; resolve(); return;
+          }
+          var scaled = scaleGif(gif, parseInt(maxEl.value, 10));
+          var bytes = window.GifCodec.encodeGif(scaled, {
+            maxColors: gifColorCount(+qualityEl.value), dither: $("dither").checked
+          });
+          var gblob = new Blob([bytes], { type: "image/gif" });
+          if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+          item.blob = gblob;
+          item.outUrl = URL.createObjectURL(gblob);
+          item.outName = safeName(item.name, "image/gif");
+          item.status = "done"; item.error = null;
+          resolve(); return;
+        }
+        var bm = item.bm, w = bm.width, h = bm.height;
+        var max = parseInt(maxEl.value, 10);
+        if (max > 0 && (w > max || h > max)) {
+          var r = Math.min(max / w, max / h);
+          w = Math.max(1, Math.round(w * r)); h = Math.max(1, Math.round(h * r));
+        }
+        var canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        var ctx = canvas.getContext("2d");
+        if (mime === "image/jpeg") { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h); }
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(bm, 0, 0, w, h);
+        var q = parseInt(qualityEl.value, 10) / 100;
+        if (mime === "image/png" && +qualityEl.value < 100) {
+          try {
+            var imgData = ctx.getImageData(0, 0, w, h);
+            quantize(imgData, pngColorCount(+qualityEl.value), $("dither").checked);
+            ctx.putImageData(imgData, 0, 0);
+          } catch (e) { /* 读取像素失败时跳过量化，仍输出无损 PNG */ }
+        }
+        canvas.toBlob(function (blob) {
+          if (!blob) { item.status = "error"; item.error = "编码失败"; return resolve(); }
+          if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+          item.blob = blob;
+          item.outUrl = URL.createObjectURL(blob);
+          item.outName = safeName(item.name, mime);
+          item.status = "done"; item.error = null;
+          resolve();
+        }, mime, mime === "image/png" ? undefined : q);
+      } catch (err) {
+        item.status = "error"; item.error = err.message || "处理失败"; resolve();
+      }
+    });
+  }
+
+  function compressAll() {
+    var ready = state.items.filter(function (i) { return i.status !== "error" || !i.blob; });
+    if (!ready.length) { toast("没有可压缩的图片"); return; }
+    $("runBtn").disabled = true; $("runBtn").textContent = "压缩中…";
+    Promise.all(ready.map(compressOne)).then(function () {
+      state.dirty = false; render();
+      var ok = state.items.filter(function (i) { return i.status === "done"; }).length;
+      toast("已完成 " + ok + " 张图片的压缩");
+    });
+  }
+
+  // ---------- 渲染 ----------
+  function render() {
+    var list = $("list");
+    if (!state.items.length) {
+      list.innerHTML = '<div class="empty"><div class="big">🖼️</div>添加图片后，压缩结果会显示在这里</div>';
+    } else {
+      list.innerHTML = state.items.map(function (item) {
+        var saved = item.blob ? Math.round((1 - item.blob.size / item.originalSize) * 100) : null;
+        var badge = item.status === "error"
+          ? '<span class="badge err">失败：' + esc(item.error) + '</span>'
+          : item.blob
+            ? (saved > 0
+              ? '<span class="badge good">↓ 减少 ' + saved + '%</span>'
+              : '<span class="badge warn">↑ 增大 ' + Math.abs(saved) + '%，建议换格式</span>')
+            : '<span class="badge warn">待压缩</span>';
+        var afterSrc = item.outUrl || item.srcUrl;
+        return '<div class="card item" data-id="' + item.id + '">' +
+          '<div class="thumb">' +
+            '<span class="tag">原图</span>' +
+            '<img class="before" src="' + item.srcUrl + '" alt="原图" />' +
+            '<img class="after" src="' + afterSrc + '" alt="压缩后" />' +
+            '<span class="swap">悬停看效果</span>' +
+          '</div>' +
+          '<div class="body">' +
+            '<div class="name">' + esc(item.name) + '</div>' +
+            '<div class="sizes"><span class="now">' + fmt(item.blob ? item.blob.size : null) + '</span><del>' + fmt(item.originalSize) + '</del></div>' +
+            badge +
+            '<button class="btn" data-act="dl"' + (item.blob ? '' : ' disabled') + '>下载 ' + (item.outName ? esc(item.outName.split(".").pop().toUpperCase()) : '') + '</button>' +
+          '</div>' +
+        '</div>';
+      }).join("");
+    }
+    var done = state.items.filter(function (i) { return i.status === "done"; });
+    var orig = done.reduce(function (s, i) { return s + i.originalSize; }, 0);
+    var now = done.reduce(function (s, i) { return s + i.blob.size; }, 0);
+    var txt = state.items.length
+      ? "共 <b>" + state.items.length + "</b> 张 · 已完成 <b>" + done.length + "</b> 张" +
+        (done.length ? " · " + fmt(orig) + " → <b>" + fmt(now) + "</b>" +
+          (orig > now ? " · 共省 <b>" + fmt(orig - now) + "</b>" : "") : "")
+      : "尚未添加图片";
+    $("stats").innerHTML = txt;
+    $("clearBtn").disabled = !state.items.length;
+    $("zipBtn").disabled = !done.length;
+    $("runBtn").disabled = !state.items.length;
+    $("runBtn").textContent = state.dirty && done.length ? "设置已变，重新压缩" : "开始压缩";
+    $("runBtn").classList.toggle("dirty", state.dirty && done.length > 0);
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (m) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m];
+    });
+  }
+
+  // ---------- 下载 ----------
+  function download(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = name; document.body.appendChild(a); a.click();
+    document.body.removeChild(a); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  var crcTable = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(buf) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  // 无依赖的 ZIP 打包（STORE 模式）
+  function buildZip(files) {
+    var enc = new TextEncoder(), d = new Date();
+    var time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    var date = ((Math.max(d.getFullYear(), 1980) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    var chunks = [], central = [], offset = 0;
+    files.forEach(function (f) {
+      var nb = enc.encode(f.name), crc = crc32(f.data);
+      var lh = new Uint8Array(30 + nb.length), lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true); lv.setUint16(10, time, true); lv.setUint16(12, date, true);
+      lv.setUint32(14, crc, true); lv.setUint32(18, f.data.length, true); lv.setUint32(22, f.data.length, true);
+      lv.setUint16(26, nb.length, true); lv.setUint16(28, 0, true); lh.set(nb, 30);
+      chunks.push(lh, f.data);
+
+      var ch = new Uint8Array(46 + nb.length), cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint16(12, time, true);
+      cv.setUint16(14, date, true); cv.setUint32(16, crc, true); cv.setUint32(20, f.data.length, true);
+      cv.setUint32(24, f.data.length, true); cv.setUint16(28, nb.length, true);
+      cv.setUint16(30, 0, true); cv.setUint16(32, 0, true); cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true); cv.setUint32(38, 0, true); cv.setUint32(42, offset, true);
+      ch.set(nb, 46); central.push(ch);
+      offset += lh.length + f.data.length;
+    });
+    var cdSize = central.reduce(function (s, c) { return s + c.length; }, 0);
+    var end = new Uint8Array(22), ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(4, 0, true); ev.setUint16(6, 0, true);
+    ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+    ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true); ev.setUint16(20, 0, true);
+    return new Blob(chunks.concat(central, [end]), { type: "application/zip" });
+  }
+
+  function downloadAll() {
+    var done = state.items.filter(function (i) { return i.status === "done"; });
+    if (!done.length) return;
+    Promise.all(done.map(function (i) { return i.blob.arrayBuffer().then(function (b) {
+      return { name: i.outName, data: new Uint8Array(b) };
+    }); })).then(function (files) {
+      download(buildZip(files), "compressed_images.zip");
+      toast("已打包 " + files.length + " 张图片");
+    });
+  }
+
+  // ---------- 事件 ----------
+  var drop = $("drop"), fi = $("fileInput");
+  drop.addEventListener("click", function () { fi.click(); });
+  fi.addEventListener("change", function () { addFiles(fi.files); fi.value = ""; });
+  ["dragenter", "dragover"].forEach(function (e) {
+    drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.add("over"); });
+  });
+  ["dragleave", "drop"].forEach(function (e) {
+    drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.remove("over"); });
+  });
+  drop.addEventListener("drop", function (ev) { if (ev.dataTransfer.files.length) addFiles(ev.dataTransfer.files); });
+
+  qualityEl.addEventListener("input", function () {
+    $("qualityVal").textContent = qualityEl.value + "%";
+    document.querySelectorAll(".preset").forEach(function (p) {
+      p.classList.toggle("active", +p.dataset.q === +qualityEl.value);
+    });
+    markDirty();
+  });
+  document.querySelectorAll(".preset").forEach(function (p) {
+    p.addEventListener("click", function () {
+      qualityEl.value = p.dataset.q; qualityEl.dispatchEvent(new Event("input"));
+    });
+  });
+  [formatEl, maxEl, $("dither")].forEach(function (el) { el.addEventListener("input", markDirty); el.addEventListener("change", markDirty); });
+  function markDirty() { if (state.items.length) { state.dirty = true; render(); } }
+
+  $("runBtn").addEventListener("click", compressAll);
+  $("zipBtn").addEventListener("click", downloadAll);
+  $("clearBtn").addEventListener("click", function () {
+    state.items.forEach(function (i) { URL.revokeObjectURL(i.srcUrl); if (i.outUrl) URL.revokeObjectURL(i.outUrl); });
+    state.items = []; state.dirty = true; render(); toast("列表已清空");
+  });
+  $("list").addEventListener("click", function (ev) {
+    var btn = ev.target.closest('button[data-act="dl"]'); if (!btn) return;
+    var id = +btn.closest(".item").dataset.id;
+    var item = state.items.filter(function (i) { return i.id === id; })[0];
+    if (item && item.blob) download(item.blob, item.outName);
+  });
+  $("themeBtn").addEventListener("click", function () {
+    var dark = document.documentElement.getAttribute("data-theme") === "dark";
+    document.documentElement.setAttribute("data-theme", dark ? "light" : "dark");
+    $("themeBtn").textContent = dark ? "🌙 深色" : "☀️ 浅色";
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

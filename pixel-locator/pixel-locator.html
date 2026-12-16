@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>图片像素定位工具</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+:root {
+  --primary: #5b5bd6;
+  --primary-hover: #4a4ac4;
+  --bg: #f5f6fa;
+  --card: #ffffff;
+  --text: #1c2033;
+  --muted: #6b7288;
+  --border: #e5e6f5;
+}
+body {
+  font-family: "Microsoft YaHei", "SimHei", -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.app { display: flex; flex-direction: column; height: 100vh; padding: 20px 24px 18px; gap: 16px; }
+
+header { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+.logo {
+  width: 52px; height: 52px; border-radius: 14px; flex-shrink: 0;
+  background: linear-gradient(145deg, #6b5bff, #8a7bff);
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 20px rgba(107,91,255,.3);
+}
+.logo svg { width: 28px; height: 28px; fill: #fff; }
+.title h1 { font-size: 24px; font-weight: 800; letter-spacing: .5px; }
+.title p { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.header-actions { margin-left: auto; display: flex; gap: 10px; }
+
+button {
+  font-family: inherit; cursor: pointer; border: 1px solid var(--border);
+  background: #fff; color: var(--text); border-radius: 9px; padding: 10px 16px;
+  font-size: 13px; font-weight: 600; transition: .16s;
+}
+button:hover { border-color: #c9c9ee; background: #fafaff; }
+button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+button.primary:hover { background: var(--primary-hover); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+
+main { display: flex; gap: 16px; flex: 1; min-height: 0; }
+.viewer {
+  flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--border);
+  border-radius: 16px; display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 8px 30px rgba(60,60,120,.06);
+}
+.toolbar {
+  display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+  border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap;
+}
+.toolbar .group { display: flex; align-items: center; gap: 8px; }
+.toolbar label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.toolbar input[type=range] { width: 150px; accent-color: var(--primary); }
+.zoom-val { font-size: 13px; font-weight: 700; color: var(--primary); min-width: 52px; text-align: center; }
+.sep { width: 1px; height: 22px; background: var(--border); }
+.toolbar .hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+
+.stage {
+  flex: 1; min-height: 0; position: relative; overflow: auto;
+  background-color: #eef0f6;
+  background-image:
+    linear-gradient(45deg, #e3e6ef 25%, transparent 25%),
+    linear-gradient(-45deg, #e3e6ef 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e3e6ef 75%),
+    linear-gradient(-45deg, transparent 75%, #e3e6ef 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.canvas-wrap { position: relative; display: none; margin: auto; line-height: 0; box-shadow: 0 4px 24px rgba(0,0,0,.15); }
+.canvas-wrap.show { display: inline-block; }
+#image { display: block; user-select: none; -webkit-user-drag: none; cursor: crosshair; }
+.vline, .hline { position: absolute; display: none; pointer-events: none; z-index: 5; }
+.vline { top: 0; bottom: 0; width: 1px; background: rgba(91,91,214,.85); }
+.hline { left: 0; right: 0; height: 1px; background: rgba(91,91,214,.85); }
+.vline::after, .hline::after {
+  content: ''; position: absolute; background: #fff; border: 1px solid var(--primary); border-radius: 50%;
+}
+.vline::after { width: 9px; height: 9px; left: -4px; top: -5px; }
+.hline::after { width: 9px; height: 9px; top: -4px; left: -5px; }
+.anchor-mark {
+  position: absolute; width: var(--mk, 18px); height: var(--mk, 18px);
+  margin: calc(var(--mk, 18px) / -2) 0 0 calc(var(--mk, 18px) / -2);
+  pointer-events: none; display: none; z-index: 6; box-sizing: border-box;
+}
+.anchor-mark::before, .anchor-mark::after {
+  content: ''; position: absolute; background: #e0483e; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+}
+.anchor-mark::before { width: 2px; height: calc(var(--mk, 18px) + 12px); }
+.anchor-mark::after { height: 2px; width: calc(var(--mk, 18px) + 12px); }
+.anchor-mark[data-shape="ring"] {
+  border: 2px solid #e0483e; border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(255,255,255,.7);
+}
+.anchor-mark[data-shape="cross"] { background: transparent; }
+.anchor-mark[data-shape="dot"] { background: #e0483e; border-radius: 50%; box-shadow: 0 0 0 1px #fff; }
+.anchor-mark[data-shape="dot"]::before, .anchor-mark[data-shape="dot"]::after { display: none; }
+.anchor-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+.group-mark {
+  position: absolute; width: var(--gm, 22px); height: var(--gm, 22px);
+  margin: calc(var(--gm, 22px) / -2) 0 0 calc(var(--gm, 22px) / -2);
+  background: var(--primary); color: #fff; border: 2px solid #fff; border-radius: 50%;
+  font-size: calc(var(--gm, 22px) * 0.46); font-weight: 800;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 2px 8px rgba(91,91,214,.5); line-height: 1;
+}
+
+.empty {
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  color: var(--muted); text-align: center; padding: 40px;
+}
+.empty .icon {
+  width: 72px; height: 72px; border-radius: 18px; background: #fff;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 6px 20px rgba(60,60,120,.08);
+}
+.empty .icon svg { width: 34px; height: 34px; fill: var(--primary); }
+.empty h2 { font-size: 18px; color: var(--text); }
+.empty p { font-size: 13px; }
+.empty button { margin-top: 4px; }
+
+.cross-tip {
+  position: absolute; z-index: 10; pointer-events: none; display: none;
+  background: rgba(28,32,51,.92); color: #fff; padding: 6px 10px; border-radius: 7px;
+  font-size: 12px; font-weight: 700; white-space: nowrap; line-height: 1.5;
+  transform: translate(12px, 12px); box-shadow: 0 4px 14px rgba(0,0,0,.2);
+}
+
+.panel {
+  width: 300px; flex-shrink: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
+}
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+  padding: 18px; box-shadow: 0 8px 30px rgba(60,60,120,.06);
+}
+.card h3 { font-size: 13px; color: var(--muted); font-weight: 700; margin-bottom: 14px; letter-spacing: .5px; }
+
+.coord-box { background: linear-gradient(145deg,#f3f3ff,#fafaff); border: 1px solid #e4e4fb; border-radius: 12px; padding: 16px; }
+.coord-row { display: flex; gap: 12px; }
+.coord-item { flex: 1; }
+.coord-item span { display: block; font-size: 11px; color: var(--muted); font-weight: 700; margin-bottom: 4px; }
+.coord-item strong { font-size: 30px; font-weight: 800; color: var(--primary); font-variant-numeric: tabular-nums; }
+.coord-item.y strong { color: #e0483e; }
+
+.color-row { display: flex; align-items: center; gap: 12px; }
+.swatch { width: 46px; height: 46px; border-radius: 10px; border: 1px solid var(--border); flex-shrink: 0; background: #eee; }
+.color-info { flex: 1; min-width: 0; }
+.color-info .hex { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.color-info .rgb { font-size: 12px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.copy-btn { padding: 8px 10px; font-size: 12px; }
+
+.kv { display: flex; justify-content: space-between; font-size: 13px; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.kv:last-child { border-bottom: none; }
+.kv span { color: var(--muted); }
+.kv b { font-weight: 700; font-variant-numeric: tabular-nums; max-width: 175px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.anchor-coord { display: flex; gap: 12px; margin-bottom: 10px; }
+.anchor-coord .coord-item strong { font-size: 20px; }
+.delta { display: flex; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.delta .coord-item strong { font-size: 18px; }
+.delta .coord-item.dx strong { color: #2f9e6f; }
+.delta .coord-item.dy strong { color: #d98a20; }
+.empty-note { font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+.group-list { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+.group-item {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px;
+  border: 1px solid var(--border); border-radius: 9px; background: #fafaff;
+}
+.group-item .badge {
+  width: 22px; height: 22px; flex-shrink: 0; border-radius: 6px;
+  background: var(--primary); color: #fff; font-size: 11px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center;
+}
+.group-item .gc { flex: 1; min-width: 0; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.group-item .gc small { display: block; font-size: 11px; color: var(--muted); font-weight: 500; margin-top: 2px; }
+.group-item .gdist { font-size: 11px; color: var(--primary); font-weight: 700; white-space: nowrap; }
+.group-item .del {
+  border: none; background: transparent; color: #c2c6d6; font-size: 18px; line-height: 1;
+  padding: 0 2px; cursor: pointer; flex-shrink: 0;
+}
+.group-item .del:hover { color: #e0483e; }
+.group-actions { display: flex; gap: 8px; margin-top: 12px; }
+.group-actions button { flex: 1; padding: 8px; font-size: 12px; }
+
+.set-row { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; }
+.set-row label { font-size: 12px; color: var(--muted); width: 88px; flex-shrink: 0; font-weight: 600; }
+.set-row input[type=range] { flex: 1; accent-color: var(--primary); min-width: 0; }
+.set-row .val { font-size: 12px; font-weight: 700; color: var(--primary); width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+.chk { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); cursor: pointer; margin-top: 8px; line-height: 1.5; }
+.chk input { accent-color: var(--primary); width: 15px; height: 15px; flex-shrink: 0; }
+.seg { display: flex; gap: 6px; margin-bottom: 13px; }
+.seg button { flex: 1; padding: 7px 4px; font-size: 12px; }
+.seg button.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+.tips { font-size: 12px; color: var(--muted); line-height: 1.9; }
+.tips b { color: var(--text); }
+
+.drag-mask {
+  position: fixed; inset: 0; z-index: 100; display: none;
+  align-items: center; justify-content: center;
+  background: rgba(91,91,214,.16); backdrop-filter: blur(2px);
+}
+.drag-mask.show { display: flex; }
+.drag-mask .box {
+  background: #fff; border: 3px dashed var(--primary); border-radius: 20px;
+  padding: 40px 60px; text-align: center; box-shadow: 0 16px 50px rgba(60,60,120,.2);
+}
+.drag-mask .box svg { width: 46px; height: 46px; fill: var(--primary); }
+.drag-mask .box h2 { font-size: 20px; margin-top: 12px; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%) translateY(20px);
+  background: var(--text); color: #fff; padding: 10px 20px; border-radius: 10px;
+  font-size: 13px; opacity: 0; pointer-events: none; transition: .25s; z-index: 200;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">
+      <svg viewBox="0 0 24 24"><path d="M3 3h8v2H5v6H3V3zm10 0h8v8h-2V5h-6V3zM3 13h2v6h6v2H3v-8zm16 0h2v8h-8v-2h6v-6zM9 9h6v6H9V9z"/></svg>
+    </div>
+    <div class="title">
+      <h1>图片像素定位工具</h1>
+      <p>鼠标移动实时显示原图像素坐标 · 左上角为原点 (0, 0)</p>
+    </div>
+    <div class="header-actions">
+      <button class="primary" id="btnChoose">选择图片</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="viewer">
+      <div class="toolbar">
+        <div class="group">
+          <label>缩放</label>
+          <input type="range" id="zoom" min="10" max="400" value="100">
+          <span class="zoom-val" id="zoomVal">100%</span>
+        </div>
+        <div class="sep"></div>
+        <button id="btnFit">适应窗口</button>
+        <button id="btnActual">1:1 像素</button>
+        <div class="sep"></div>
+        <button id="btnClearAnchor" disabled>清除测量锚点</button>
+        <button id="btnClearGroup" disabled>清空锚点组</button>
+        <span class="hint" id="imgName">Ctrl+点击 添加锚点到组</span>
+      </div>
+
+      <div class="stage" id="stage">
+        <div class="empty" id="empty">
+          <div class="icon">
+            <svg viewBox="0 0 24 24"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V5h14v14zm-2-2H7l3.5-4.5 2.5 3 3.5-4.5L17 17zM8.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+          </div>
+          <h2>把图片拖到这里，或点击「选择图片」</h2>
+          <p>支持 JPG / PNG / WebP / GIF / BMP · 全程本地处理，不上传</p>
+          <button class="primary" id="btnChoose2">选择图片</button>
+        </div>
+
+        <div class="canvas-wrap" id="canvasWrap">
+          <img id="image" alt="">
+          <div class="vline" id="vline"></div>
+          <div class="hline" id="hline"></div>
+          <div class="anchor-mark" id="anchorMark"></div>
+          <div class="anchor-layer" id="anchorLayer"></div>
+          <div class="cross-tip" id="crossTip"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="card">
+        <h3>当前坐标（原图像素）</h3>
+        <div class="coord-box">
+          <div class="coord-row">
+            <div class="coord-item"><span>X</span><strong id="px">—</strong></div>
+            <div class="coord-item y"><span>Y</span><strong id="py">—</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>像素颜色</h3>
+        <div class="color-row">
+          <div class="swatch" id="swatch"></div>
+          <div class="color-info">
+            <div class="hex" id="hex">—</div>
+            <div class="rgb" id="rgb">移动鼠标取色</div>
+          </div>
+          <button class="copy-btn" id="btnCopyColor" disabled>复制</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>测量锚点 / 相对偏移</h3>
+        <div id="anchorEmpty" class="empty-note">在图片上单击设置测量锚点，之后移动鼠标即可显示相对锚点的偏移 ΔX / ΔY 和直线距离。</div>
+        <div id="anchorInfo" style="display:none;">
+          <div class="anchor-coord">
+            <div class="coord-item"><span>锚点 X</span><strong id="ax">0</strong></div>
+            <div class="coord-item y"><span>锚点 Y</span><strong id="ay">0</strong></div>
+          </div>
+          <div class="delta">
+            <div class="coord-item dx"><span>ΔX</span><strong id="dx">0</strong></div>
+            <div class="coord-item dy"><span>ΔY</span><strong id="dy">0</strong></div>
+            <div class="coord-item"><span>距离</span><strong id="dist">0</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>锚点组 <span id="groupCount" style="color:var(--primary)">(0)</span></h3>
+        <div id="groupEmpty" class="empty-note">按住 <b>Ctrl</b> 在图片上点击，可依次添加多个锚点，自动编号并显示坐标、颜色与相邻间距。</div>
+        <div class="group-list" id="groupList" style="display:none;"></div>
+        <div class="group-actions" id="groupActions" style="display:none;">
+          <button id="btnCopyGroup">复制全部坐标</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>锚点显示设置</h3>
+        <div class="seg" id="mkShape">
+          <button data-shape="ring" class="active">圆环</button>
+          <button data-shape="cross">十字</button>
+          <button data-shape="dot">中心点</button>
+        </div>
+        <div class="set-row">
+          <label>测量锚点</label>
+          <input type="range" id="mkSize" min="8" max="48" value="18">
+          <span class="val" id="mkSizeVal">18px</span>
+        </div>
+        <div class="set-row">
+          <label>组标记</label>
+          <input type="range" id="gmSize" min="10" max="44" value="22">
+          <span class="val" id="gmSizeVal">22px</span>
+        </div>
+        <div class="set-row">
+          <label>不透明度</label>
+          <input type="range" id="mkOpacity" min="15" max="100" value="100">
+          <span class="val" id="mkOpacityVal">100%</span>
+        </div>
+        <label class="chk"><input type="checkbox" id="hideMarks"> 隐藏标记（保留坐标，便于近距离测点）</label>
+      </div>
+
+      <div class="card">
+        <h3>图片信息</h3>
+        <div class="kv"><span>尺寸</span><b id="dim">—</b></div>
+        <div class="kv"><span>显示比例</span><b id="scale">—</b></div>
+        <div class="kv"><span>文件名</span><b id="fname">—</b></div>
+      </div>
+
+      <div class="card">
+        <h3>使用提示</h3>
+        <div class="tips">
+          <b>移动鼠标</b>：实时读取原图坐标与像素颜色<br>
+          <b>单击图片</b>：设置测量锚点，测相对偏移<br>
+          <b>Ctrl+点击</b>：添加多个锚点到右侧锚点组<br>
+          <b>缩放 / 1:1</b>：放大到像素级精确定位<br>
+          <b>拖入图片</b>：直接把文件拖到窗口任意位置
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div class="drag-mask" id="dragMask">
+  <div class="box">
+    <svg viewBox="0 0 24 24"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V5h14v14zm-7-4l4-5H8l4 5z"/></svg>
+    <h2>松开即可载入图片</h2>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<input type="file" id="fileInput" accept="image/*" hidden>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var image = $('image'), wrap = $('canvasWrap'), stage = $('stage');
+  var vline = $('vline'), hline = $('hline'), tip = $('crossTip'), anchorMark = $('anchorMark');
+  var anchorLayer = $('anchorLayer');
+  var fileInput = $('fileInput'), dragMask = $('dragMask'), zoom = $('zoom');
+  var SUPPORTED = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp'];
+  var objectUrl = null, scale = 1, fitScale = 1;
+  var anchor = null, groupAnchors = [], lastPos = null;
+  var hideMarks = false, mkShape = 'ring';
+  var MK_KEY = 'pixelLocatorMarkerV1';
+  var pixelCanvas = document.createElement('canvas');
+  pixelCanvas.width = pixelCanvas.height = 1;
+  var pctx = pixelCanvas.getContext('2d', { willReadFrequently: true });
+
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.classList.remove('show'); }, 1600);
+  }
+
+  function loadFile(file) {
+    if (!file) return;
+    if (file.type && SUPPORTED.indexOf(file.type) === -1) {
+      toast('不支持的图片格式');
+      return;
+    }
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(file);
+    image.onload = function () {
+      if (!image.naturalWidth) { toast('图片加载失败'); return; }
+      $('empty').style.display = 'none';
+      wrap.classList.add('show');
+      $('imgName').textContent = file.name;
+      $('fname').textContent = file.name;
+      $('dim').textContent = image.naturalWidth + ' × ' + image.naturalHeight;
+      $('btnClearAnchor').disabled = false;
+      clearAnchor();
+      clearGroup();
+      fit();
+    };
+    image.onerror = function () { toast('图片加载失败'); };
+    image.src = objectUrl;
+  }
+
+  function applyScale(next) {
+    scale = Math.max(0.05, Math.min(4, next));
+    image.style.width = Math.round(image.naturalWidth * scale) + 'px';
+    image.style.height = 'auto';
+    zoom.value = Math.round(scale * 100);
+    $('zoomVal').textContent = Math.round(scale * 100) + '%';
+    $('scale').textContent = (scale * 100).toFixed(0) + '%';
+    requestAnimationFrame(function () {
+      vline.style.height = wrap.clientHeight + 'px';
+      hline.style.width = wrap.clientWidth + 'px';
+      positionAnchorMark();
+      redrawGroupMarks();
+      if (lastPos) updateFromEvent(lastPos, true);
+    });
+  }
+
+  function fit() {
+    if (!image.naturalWidth) return;
+    var availW = stage.clientWidth - 60;
+    var availH = stage.clientHeight - 60;
+    fitScale = Math.min(1, availW / image.naturalWidth, availH / image.naturalHeight);
+    applyScale(fitScale);
+  }
+
+  function clearAnchor() {
+    anchor = null;
+    anchorMark.style.display = 'none';
+    $('anchorEmpty').style.display = 'block';
+    $('anchorInfo').style.display = 'none';
+  }
+
+  function positionAnchorMark() {
+    if (!anchor) return;
+    anchorMark.style.left = (anchor.x * scale) + 'px';
+    anchorMark.style.top = (anchor.y * scale) + 'px';
+  }
+
+  // ---- 锚点显示设置 ----
+  function syncMarkVisibility() {
+    anchorMark.style.display = (anchor && !hideMarks) ? 'block' : 'none';
+    anchorLayer.style.display = hideMarks ? 'none' : 'block';
+  }
+
+  function saveMarkerSettings() {
+    try {
+      localStorage.setItem(MK_KEY, JSON.stringify({
+        ms: parseInt($('mkSize').value, 10),
+        gs: parseInt($('gmSize').value, 10),
+        op: parseInt($('mkOpacity').value, 10),
+        hide: hideMarks,
+        shape: mkShape
+      }));
+    } catch (e) { /* 本地文件模式可能禁用存储，忽略 */ }
+  }
+
+  function loadMarkerSettings() {
+    try {
+      var v = JSON.parse(localStorage.getItem(MK_KEY) || 'null');
+      if (!v) return;
+      if (v.ms) $('mkSize').value = v.ms;
+      if (v.gs) $('gmSize').value = v.gs;
+      if (v.op) $('mkOpacity').value = v.op;
+      hideMarks = !!v.hide;
+      $('hideMarks').checked = hideMarks;
+      if (v.shape) mkShape = v.shape;
+    } catch (e) { /* 忽略损坏的存档 */ }
+  }
+
+  function updateShapeButtons() {
+    document.querySelectorAll('#mkShape button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-shape') === mkShape);
+    });
+  }
+
+  function applyMarkerStyle(persist) {
+    var ms = parseInt($('mkSize').value, 10);
+    var gs = parseInt($('gmSize').value, 10);
+    var op = parseInt($('mkOpacity').value, 10);
+    anchorMark.style.setProperty('--mk', ms + 'px');
+    anchorLayer.style.setProperty('--gm', gs + 'px');
+    anchorMark.style.opacity = op / 100;
+    anchorLayer.style.opacity = op / 100;
+    anchorMark.setAttribute('data-shape', mkShape);
+    $('mkSizeVal').textContent = ms + 'px';
+    $('gmSizeVal').textContent = gs + 'px';
+    $('mkOpacityVal').textContent = op + '%';
+    updateShapeButtons();
+    syncMarkVisibility();
+    if (persist !== false) saveMarkerSettings();
+  }
+
+  // 取某个原图坐标处的像素颜色（用于锚点组）
+  function pixelHexAt(x, y) {
+    try {
+      pctx.clearRect(0, 0, 1, 1);
+      pctx.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
+      var d = pctx.getImageData(0, 0, 1, 1).data;
+      return '#' + toHex(d[0]) + toHex(d[1]) + toHex(d[2]);
+    } catch (e) { return '#———'; }
+  }
+
+  function clearGroup() {
+    groupAnchors = [];
+    anchorLayer.innerHTML = '';
+    $('groupCount').textContent = '(0)';
+    $('groupEmpty').style.display = 'block';
+    $('groupList').style.display = 'none';
+    $('groupActions').style.display = 'none';
+    $('btnClearGroup').disabled = true;
+  }
+
+  function addGroupAnchor(x, y) {
+    groupAnchors.push({ x: x, y: y, hex: pixelHexAt(x, y) });
+    renderGroup();
+    toast('已添加锚点 #' + groupAnchors.length + ' (' + x + ', ' + y + ')');
+  }
+
+  function removeGroupAnchor(idx) {
+    groupAnchors.splice(idx, 1);
+    renderGroup();
+  }
+
+  function redrawGroupMarks() {
+    anchorLayer.innerHTML = '';
+    groupAnchors.forEach(function (a, i) {
+      var m = document.createElement('div');
+      m.className = 'group-mark';
+      m.textContent = i + 1;
+      m.style.left = (a.x * scale) + 'px';
+      m.style.top = (a.y * scale) + 'px';
+      anchorLayer.appendChild(m);
+    });
+  }
+
+  function renderGroup() {
+    $('groupCount').textContent = '(' + groupAnchors.length + ')';
+    redrawGroupMarks();
+    var list = $('groupList');
+    list.innerHTML = '';
+    if (!groupAnchors.length) {
+      $('groupEmpty').style.display = 'block';
+      list.style.display = 'none';
+      $('groupActions').style.display = 'none';
+      $('btnClearGroup').disabled = true;
+      return;
+    }
+    $('groupEmpty').style.display = 'none';
+    list.style.display = 'flex';
+    $('groupActions').style.display = 'flex';
+    $('btnClearGroup').disabled = false;
+
+    groupAnchors.forEach(function (a, i) {
+      var dist = '';
+      if (i > 0) {
+        var prev = groupAnchors[i - 1];
+        var d = Math.round(Math.sqrt((a.x - prev.x) * (a.x - prev.x) + (a.y - prev.y) * (a.y - prev.y)));
+        dist = '↔ ' + d + 'px';
+      }
+      var row = document.createElement('div');
+      row.className = 'group-item';
+      row.innerHTML =
+        '<div class="badge">' + (i + 1) + '</div>' +
+        '<div class="gc">(' + a.x + ', ' + a.y + ')<small>' + a.hex + '</small></div>' +
+        '<div class="gdist">' + dist + '</div>' +
+        '<button class="del" title="删除">×</button>';
+      row.querySelector('.del').addEventListener('click', function () { removeGroupAnchor(i); });
+      list.appendChild(row);
+    });
+  }
+
+  function toHex(v) { return ('0' + v.toString(16)).slice(-2).toUpperCase(); }
+
+  function updateFromEvent(e, keepTip) {
+    if (!image.naturalWidth) return;
+    var rect = image.getBoundingClientRect();
+    var xFloat = (e.clientX - rect.left) / scale;
+    var yFloat = (e.clientY - rect.top) / scale;
+    var x = Math.floor(xFloat), y = Math.floor(yFloat);
+    if (x < 0 || y < 0 || x >= image.naturalWidth || y >= image.naturalHeight) {
+      hideCross();
+      return;
+    }
+    lastPos = { clientX: e.clientX, clientY: e.clientY };
+
+    vline.style.display = 'block';
+    hline.style.display = 'block';
+    vline.style.left = (e.clientX - rect.left) + 'px';
+    hline.style.top = (e.clientY - rect.top) + 'px';
+    vline.style.height = rect.height + 'px';
+    hline.style.width = rect.width + 'px';
+
+    $('px').textContent = x;
+    $('py').textContent = y;
+
+    try {
+      pctx.clearRect(0, 0, 1, 1);
+      pctx.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
+      var d = pctx.getImageData(0, 0, 1, 1).data;
+      var hex = '#' + toHex(d[0]) + toHex(d[1]) + toHex(d[2]);
+      $('swatch').style.background = hex;
+      $('hex').textContent = hex;
+      $('rgb').textContent = 'RGB(' + d[0] + ', ' + d[1] + ', ' + d[2] + ')';
+      $('btnCopyColor').disabled = false;
+      $('btnCopyColor')._value = hex + '  (' + x + ', ' + y + ')';
+    } catch (err) {
+      $('hex').textContent = '—';
+      $('rgb').textContent = '无法取色';
+    }
+
+    if (anchor) {
+      var dx = x - anchor.x, dy = y - anchor.y;
+      $('dx').textContent = (dx >= 0 ? '+' : '') + dx;
+      $('dy').textContent = (dy >= 0 ? '+' : '') + dy;
+      $('dist').textContent = Math.round(Math.sqrt(dx * dx + dy * dy));
+    }
+
+    if (!keepTip) {
+      tip.style.display = 'block';
+      tip.innerHTML = 'X: ' + x + ' &nbsp; Y: ' + y;
+      var wrapRect = wrap.getBoundingClientRect();
+      var tx = e.clientX - wrapRect.left;
+      var ty = e.clientY - wrapRect.top;
+      if (tx > wrap.clientWidth - 130) tip.style.transform = 'translate(-135px, 12px)';
+      else tip.style.transform = 'translate(12px, 12px)';
+      tip.style.left = tx + 'px';
+      tip.style.top = ty + 'px';
+    }
+  }
+
+  function hideCross() {
+    vline.style.display = 'none';
+    hline.style.display = 'none';
+    tip.style.display = 'none';
+  }
+
+  image.addEventListener('mousemove', function (e) { updateFromEvent(e, false); });
+  image.addEventListener('mouseleave', function () { hideCross(); lastPos = null; });
+  image.addEventListener('click', function (e) {
+    var rect = image.getBoundingClientRect();
+    var x = Math.floor((e.clientX - rect.left) / scale);
+    var y = Math.floor((e.clientY - rect.top) / scale);
+    if (x < 0 || y < 0 || x >= image.naturalWidth || y >= image.naturalHeight) return;
+    if (e.ctrlKey || e.metaKey) {
+      addGroupAnchor(x, y);
+      return;
+    }
+    anchor = { x: x, y: y };
+    positionAnchorMark();
+    syncMarkVisibility();
+    $('ax').textContent = x;
+    $('ay').textContent = y;
+    $('anchorEmpty').style.display = 'none';
+    $('anchorInfo').style.display = 'block';
+    $('btnClearAnchor').disabled = false;
+    toast('测量锚点已设置在 (' + x + ', ' + y + ')');
+  });
+
+  zoom.addEventListener('input', function () { applyScale(parseInt(zoom.value, 10) / 100); });
+  $('btnFit').addEventListener('click', fit);
+  $('btnActual').addEventListener('click', function () { applyScale(1); });
+  $('btnClearAnchor').addEventListener('click', function () { clearAnchor(); toast('测量锚点已清除'); });
+  $('btnClearGroup').addEventListener('click', function () { clearGroup(); toast('锚点组已清空'); });
+  $('btnCopyGroup').addEventListener('click', function () {
+    if (!groupAnchors.length) return;
+    var lines = groupAnchors.map(function (a, i) {
+      return (i + 1) + ': (' + a.x + ', ' + a.y + ') ' + a.hex;
+    });
+    copyText('锚点组\n' + lines.join('\n'));
+  });
+  $('mkSize').addEventListener('input', function () { applyMarkerStyle(); });
+  $('gmSize').addEventListener('input', function () { applyMarkerStyle(); });
+  $('mkOpacity').addEventListener('input', function () { applyMarkerStyle(); });
+  $('hideMarks').addEventListener('change', function () {
+    hideMarks = this.checked;
+    applyMarkerStyle();
+    toast(hideMarks ? '已隐藏标记，坐标仍保留在列表中' : '标记已显示');
+  });
+  document.querySelectorAll('#mkShape button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      mkShape = b.getAttribute('data-shape');
+      applyMarkerStyle();
+    });
+  });
+
+  $('btnChoose').addEventListener('click', function () { fileInput.click(); });
+  $('btnChoose2').addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () { loadFile(fileInput.files[0]); fileInput.value = ''; });
+
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { toast('已复制'); });
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); toast('已复制'); } catch (e) { toast('复制失败'); }
+      document.body.removeChild(ta);
+    }
+  }
+  $('btnCopyColor').addEventListener('click', function () {
+    if (this._value) copyText(this._value);
+  });
+  $('hex').addEventListener('click', function () {
+    if ($('btnCopyColor')._value) copyText($('btnCopyColor')._value);
+  });
+
+  var dragDepth = 0;
+  window.addEventListener('dragenter', function (e) {
+    e.preventDefault();
+    dragDepth++;
+    dragMask.classList.add('show');
+  });
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('dragleave', function (e) {
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragMask.classList.remove('show');
+  });
+  window.addEventListener('drop', function (e) {
+    e.preventDefault();
+    dragDepth = 0;
+    dragMask.classList.remove('show');
+    var files = e.dataTransfer.files;
+    if (!files || !files.length) return;
+    for (var i = 0; i < files.length; i++) {
+      if (files[i].type && files[i].type.indexOf('image/') === 0) {
+        loadFile(files[i]);
+        return;
+      }
+    }
+    toast('未找到图片文件');
+  });
+
+  window.addEventListener('resize', function () {
+    if (image.naturalWidth) fit();
+  });
+
+  // 初始化锚点显示设置（脚本位于 body 末尾，DOM 已就绪）
+  loadMarkerSettings();
+  applyMarkerStyle(false);
+})();
+</script>
+</body>
+</html>
