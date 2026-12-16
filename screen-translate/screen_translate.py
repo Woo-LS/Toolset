@@ -23,12 +23,14 @@ _kernel32.CreateMutexW.restype = wintypes.HANDLE
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "translate_config.json")
+SHOT_DIR = os.path.join(APP_DIR, "截图")
 
 # ---------- 配置 ----------
 DEFAULT_CONFIG = {
     "target": "中文",
     "hotkey_select": "ctrl+q",
     "hotkey_area": "ctrl+shift+s",
+    "hotkey_shot": "ctrl+shift+a",
     "show_seconds": 12,
     "font_size": 20,
     "engines": ["mymemory", "bing", "youdao", "google"],
@@ -97,17 +99,25 @@ state = {
     "dimmed_base": None,
     "running": True,
     "busy": False,
+    # 等待动画（翻译中 / 识别中）
+    "loading": None,
+    # 启动欢迎提示
+    "toast_hwnd": None,
+    "toast_until": 0,
+    # 框选模式：ocr=框选翻译 / shot=截图翻译
+    "select_mode": "ocr",
     # 热键设置面板
     "settings_hwnd": None,
     "settings_open": False,
-    "recording": None,          # 正在录制的热键项：select / area
+    "recording": None,          # 正在录制的热键项
     "settings_msg": "",         # 面板上的提示信息
 }
 
 # 热键显示名
 HOTKEY_LABELS = {
-    "hotkey_select": ("划词翻译", "Ctrl+Q"),
-    "hotkey_area": ("屏幕框选", "Ctrl+Shift+S"),
+    "hotkey_select": ("划词翻译", "ctrl+q", "选中文字后按热键翻译"),
+    "hotkey_area": ("屏幕框选", "ctrl+shift+s", "框选区域 OCR 翻译"),
+    "hotkey_shot": ("截图翻译", "ctrl+shift+a", "截图保存并翻译图中文字"),
 }
 # 容易与其他软件冲突的组合，设置时给出提醒
 COMMON_CONFLICTS = {
@@ -116,6 +126,7 @@ COMMON_CONFLICTS = {
     "ctrl+r": "浏览器刷新", "ctrl+p": "打印",
     "ctrl+s": "保存", "ctrl+shift+t": "浏览器重开标签",
     "alt+f4": "关闭窗口", "ctrl+shift+w": "关闭全部标签",
+    "ctrl+shift+a": "部分软件的全选/截图快捷键",
 }
 
 
@@ -139,7 +150,8 @@ def wrap_text(draw, text, fnt, max_width):
     return lines
 
 
-def render_popup(original, translated, engine_name="", error=None):
+def render_popup(original, translated, engine_name="", error=None,
+                 thumbnail=None, footer=None, waiting=False, phase=0):
     max_w = 520
     pad = 22
     fs = int(CFG.get("font_size", 20))
@@ -155,9 +167,22 @@ def render_popup(original, translated, engine_name="", error=None):
     else:
         trans_lines = wrap_text(d, translated or "", f_big, max_w - pad * 2)
 
+    # 缩略图等比缩放
+    thumb = None
+    if thumbnail is not None:
+        try:
+            tw, th = thumbnail.size
+            ratio = min(1.0, (max_w - pad * 2) / tw, 150.0 / th)
+            thumb = thumbnail.convert("RGBA").resize(
+                (max(1, int(tw * ratio)), max(1, int(th * ratio))), Image.LANCZOS)
+        except Exception:
+            thumb = None
+    thumb_h = thumb.height + 12 if thumb else 0
+
     line_h_orig = 22
     line_h_big = int(fs * 1.45)
-    h = pad * 2 + 26 + len(orig_lines) * line_h_orig + 14 + len(trans_lines) * line_h_big + 24
+    h = pad * 2 + 26 + len(orig_lines) * line_h_orig + 14 + \
+        len(trans_lines) * line_h_big + thumb_h + (18 if waiting else 0) + 24
     h = max(120, h)
     w = max_w
 
@@ -176,7 +201,8 @@ def render_popup(original, translated, engine_name="", error=None):
     dr.rounded_rectangle([2, 2, w - 4, 34], radius=16, fill=(238, 236, 255, 255))
     dr.rectangle([2, 20, w - 4, 34], fill=(238, 236, 255, 255))
     dr.text((pad, 9), "屏幕翻译", font=font(14, True), fill=(91, 91, 214, 255))
-    tip = "点击复制 · Esc 关闭" if not state["popup_locked"] else "已锁定 · 双击关闭"
+    tip = "处理中，请稍候…" if waiting else (
+        "点击复制 · Esc 关闭" if not state["popup_locked"] else "已锁定 · 双击关闭")
     tw = dr.textlength(tip, font=f_small)
     dr.text((w - pad - tw, 11), tip, font=f_small, fill=(130, 132, 155, 255))
 
@@ -186,12 +212,41 @@ def render_popup(original, translated, engine_name="", error=None):
         y += line_h_orig
     y += 8
     for line in trans_lines:
-        color = (214, 72, 62, 255) if error else (28, 32, 51, 255)
+        if error:
+            color = (214, 72, 62, 255)
+        elif waiting:
+            color = (107, 91, 255, 255)
+        else:
+            color = (28, 32, 51, 255)
         dr.text((pad, y), line, font=f_big, fill=color)
         y += line_h_big
-    if engine_name and not error:
-        dr.text((pad, h - 26), "由 " + engine_name + " 提供翻译",
-                font=f_small, fill=(150, 152, 175, 255))
+
+    if waiting:
+        # 简单的循环进度条，明确告诉用户"在干活"
+        bar_x1, bar_x2 = pad, w - pad
+        bar_y = y + 2
+        dr.rounded_rectangle([bar_x1, bar_y, bar_x2, bar_y + 6], radius=3,
+                             fill=(232, 229, 255, 255))
+        seg = (bar_x2 - bar_x1) // 5
+        pos = (phase % 8)
+        start = bar_x1 + int((bar_x2 - bar_x1 - seg) * (pos / 7))
+        dr.rounded_rectangle([start, bar_y, start + seg, bar_y + 6], radius=3,
+                             fill=(107, 91, 255, 255))
+        y += 18
+
+    if thumb:
+        y += 6
+        dr.rounded_rectangle([pad - 2, y - 2, pad + thumb.width + 2,
+                              y + thumb.height + 2], radius=6,
+                             fill=(238, 236, 255, 255))
+        img.alpha_composite(thumb, (pad, y))
+        dr = ImageDraw.Draw(img)
+        y += thumb.height + 6
+
+    bottom = footer or (("由 " + engine_name + " 提供翻译")
+                        if engine_name and not error else "")
+    if bottom:
+        dr.text((pad, h - 26), bottom, font=f_small, fill=(150, 152, 175, 255))
     return img
 
 
@@ -199,7 +254,7 @@ def render_popup(original, translated, engine_name="", error=None):
 def render_settings():
     """绘制热键设置面板，返回 (图片, 按钮区域字典)。
     按钮坐标是相对图片左上角的 (x1,y1,x2,y2)。"""
-    w, h = 460, 300
+    w, h = 460, 360
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     dr = ImageDraw.Draw(img)
     # 阴影 + 卡片
@@ -221,10 +276,9 @@ def render_settings():
     pad = 20
     buttons = {}
     y = 66
-    for key, (label, _default) in HOTKEY_LABELS.items():
+    for key, (label, _default, desc) in HOTKEY_LABELS.items():
         # 行标签
         dr.text((pad, y + 8), label, font=font(16, True), fill=(40, 44, 70, 255))
-        desc = "选中文字后按热键翻译" if key == "hotkey_select" else "框选屏幕区域 OCR 翻译"
         dr.text((pad, y + 32), desc, font=font(12), fill=(140, 144, 165, 255))
         # 热键按钮
         bx1, bx2 = 250, w - pad
@@ -308,8 +362,11 @@ def settings_wndproc(hwnd, msg, wp, lp):
     return W.user32.DefWindowProcW(hwnd, msg, wp, lp)
 
 
-def place_popup(original, translated, engine_name="", error=None, mouse=None):
-    img = render_popup(original, translated, engine_name, error)
+def place_popup(original, translated, engine_name="", error=None, mouse=None,
+                thumbnail=None, footer=None, waiting=False, phase=0):
+    img = render_popup(original, translated, engine_name, error,
+                       thumbnail=thumbnail, footer=footer,
+                       waiting=waiting, phase=phase)
     sw = W.user32.GetSystemMetrics(0)
     sh = W.user32.GetSystemMetrics(1)
     if mouse is None:
@@ -388,6 +445,8 @@ def translate_and_show(text, source=None):
         return
     state["busy"] = True
     mouse = get_cursor()
+    # 先给用户一个即时反馈，再投递后台任务（翻译最长可达数十秒）
+    start_loading(text, "正在翻译", mouse)
     work_queue.put(("translate", text, source, mouse))
 
 
@@ -448,13 +507,102 @@ def flash_hint(msg):
     ui_queue.put(("popup", "操作提示", msg, "", None, get_cursor()))
 
 
+# ---------- 等待动画（翻译中 / 识别中） ----------
+def start_loading(original, message, mouse=None):
+    """任意线程调用：立刻显示"正在…"等待卡片，避免用户以为按了没反应。"""
+    ui_queue.put(("loading", original, message, mouse if mouse else get_cursor()))
+
+
+def _ui_start_loading(original, message, mouse):
+    state["loading"] = {"original": original, "message": message,
+                        "mouse": mouse, "phase": 0, "next": 0}
+    _render_loading()
+
+
+def _render_loading():
+    ld = state.get("loading")
+    if not ld:
+        return
+    phase = ld["phase"]
+    place_popup(ld["original"], ld["message"] + "." * (phase % 4), "", None,
+                ld["mouse"], waiting=True, phase=phase)
+    ld["next"] = time.time() + 0.28
+
+
+# ---------- 启动欢迎提示 ----------
+def render_toast():
+    """启动后显示一张可见的欢迎卡片，列出当前热键，几秒后自动消失。"""
+    w, h = 430, 200
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(img)
+    sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([4, 6, w - 4, h - 2], radius=18,
+                                         fill=(20, 20, 50, 45))
+    img.alpha_composite(sh)
+    dr = ImageDraw.Draw(img)
+    dr.rounded_rectangle([2, 2, w - 4, h - 6], radius=18,
+                         fill=(255, 255, 255, 252), outline=(107, 91, 255, 255), width=2)
+    dr.rounded_rectangle([2, 2, w - 4, 46], radius=16, fill=(107, 91, 255, 255))
+    dr.rectangle([2, 30, w - 4, 46], fill=(107, 91, 255, 255))
+    dr.text((20, 12), "屏幕翻译助手已启动", font=font(18, True),
+            fill=(255, 255, 255, 255))
+    tw = dr.textlength("点击关闭", font=font(12))
+    dr.text((w - 20 - tw, 16), "点击关闭", font=font(12), fill=(230, 227, 255, 255))
+
+    rows = [
+        ("划词翻译", hotkey_display(CFG.get("hotkey_select", "ctrl+q"))),
+        ("屏幕框选", hotkey_display(CFG.get("hotkey_area", "ctrl+shift+s"))),
+        ("截图翻译", hotkey_display(CFG.get("hotkey_shot", "ctrl+shift+a"))),
+    ]
+    y = 60
+    for label, key in rows:
+        dr.rounded_rectangle([20, y + 2, 24, y + 20], radius=4,
+                             fill=(107, 91, 255, 255))
+        dr.text((34, y), label, font=font(14), fill=(60, 64, 90, 255))
+        kw = dr.textlength(key, font=font(14, True))
+        dr.rounded_rectangle([w - 20 - kw - 16, y - 2, w - 20, y + 22], radius=6,
+                             fill=(240, 238, 255, 255))
+        dr.text((w - 20 - kw - 8, y), key, font=font(14, True),
+                fill=(80, 72, 170, 255))
+        y += 32
+    dr.text((20, h - 30), "常驻系统托盘，右键图标可改热键 / 退出",
+            font=font(12), fill=(140, 144, 165, 255))
+    return img
+
+
+def place_toast(seconds=7):
+    """主线程：右下角显示欢迎卡片，到时自动隐藏。"""
+    img = render_toast()
+    sw = W.user32.GetSystemMetrics(0)
+    sh = W.user32.GetSystemMetrics(1)
+    x = max(10, sw - img.width - 24)
+    y = max(10, sh - img.height - 72)
+    hwnd = state.get("toast_hwnd")
+    if not hwnd:
+        hwnd = W.create_layered_window("TransToastWin", "toast",
+                                       wndproc=toast_wndproc)
+        state["toast_hwnd"] = hwnd
+    W.show_pil(hwnd, img, x, y)
+    state["toast_until"] = time.time() + seconds
+
+
+def toast_wndproc(hwnd, msg, wp, lp):
+    if msg in (W.WM_LBUTTONDOWN, W.WM_RBUTTONDOWN):
+        W.hide_window(hwnd)
+        state["toast_until"] = 0
+        return 0
+    return W.user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+
 # ---------- 屏幕框选 ----------
-def begin_selection():
+def begin_selection(mode="ocr"):
     # 键盘回调线程调用：只切换到"准备框选"状态，实际截图/建窗/绘制
     # 在后台线程完成截图，再由主线程 UI 队列执行建窗（窗口线程亲和）。
+    # mode: ocr=框选翻译（不保存图片）, shot=截图翻译（保存图片+翻译）
     if state.get("recording") or state.get("selecting") or state.get("busy"):
         return
     state["selecting"] = True
+    state["select_mode"] = mode
     state["sel_start"] = None
     state["sel_end"] = None
     work_queue.put(("begin_select",))
@@ -527,12 +675,12 @@ def _apply_hotkey(which, combo):
 def _on_settings_click(key):
     """主线程：处理设置面板按钮点击。"""
     if key == "reset":
-        for k, (_label, default) in HOTKEY_LABELS.items():
+        for k, (_label, default, _desc) in HOTKEY_LABELS.items():
             CFG[k] = default.lower()
         save_config(CFG)
         setup_hotkeys()
         state["recording"] = None
-        state["settings_msg"] = "已恢复默认热键：Ctrl+Q / Ctrl+Shift+S"
+        state["settings_msg"] = "已恢复默认：Ctrl+Q / Ctrl+Shift+S / Ctrl+Shift+A"
         place_settings()
         return
     if key in HOTKEY_LABELS and not state.get("recording"):
@@ -566,7 +714,10 @@ def draw_overlay():
                fill=(255, 255, 255, 255))
     else:
         mx, my = get_cursor()
-        d.text((mx + 18, my + 18), "拖拽框选要翻译的文字区域",
+        hint = ("拖拽截取要翻译的画面（自动保存截图）"
+                if state.get("select_mode") == "shot"
+                else "拖拽框选要翻译的文字区域")
+        d.text((mx + 18, my + 18), hint,
                font=font(16, True), fill=(255, 255, 255, 255))
     W.show_pil(state["overlay_hwnd"], img, 0, 0, alpha=255)
 
@@ -614,31 +765,78 @@ def finish_selection(rect):
     if base is None:
         return
     crop = base.crop((x1, y1, x2, y2))
+    mode = state.get("select_mode", "ocr")
     state["busy"] = True
-    ui_queue.put(("popup", "屏幕框选", "正在识别文字…", "", None, (x2, y2)))
-    work_queue.put(("ocr", crop, (x2, y2)))
+    mouse = (x2, y2)
+    if mode == "shot":
+        start_loading("截图翻译", "正在识别并翻译截图", mouse)
+        work_queue.put(("shot", crop, mouse))
+    else:
+        start_loading("屏幕框选", "正在识别文字", mouse)
+        work_queue.put(("ocr", crop, mouse))
 
 
-def _do_ocr(crop, mouse):
-    """工作线程：OCR 识别 + 翻译，结果交主线程显示。"""
+def _recognize_translate(crop):
+    """工作线程：OCR 识别 + 翻译，返回 (原文, 译文, 引擎名, 错误)。"""
     try:
         with ocr_lock:
             text, _eng = ocr_engine.recognize(crop)
-    except Exception as e:
+    except Exception:
         text = ""
     if not text:
-        ui_queue.put(("popup", "屏幕框选", "未识别到文字，请框选更清晰的区域",
-                      "", "OCR 未就绪或画面模糊", mouse))
-        state["busy"] = False
-        return
+        return "", "", "", "OCR 未就绪或画面模糊"
     target = CFG.get("target", "中文")
     try:
         with translator_lock:
             out, engine = translator.translate(text, target=target,
                                                engines=CFG.get("engines"))
     except Exception as e:
-        out, engine = None, str(e)[:60]
-    ui_queue.put(("popup", text, out or "", engine, None, mouse))
+        return text, "", str(e)[:60], None
+    return text, out or "", engine, None
+
+
+def _do_ocr(crop, mouse):
+    """工作线程：框选 OCR 翻译，结果交主线程显示。"""
+    text, out, engine, err = _recognize_translate(crop)
+    if err:
+        ui_queue.put(("popup", "屏幕框选", "未识别到文字，请框选更清晰的区域",
+                      "", err, mouse))
+    else:
+        ui_queue.put(("popup", text, out, engine, None, mouse))
+    state["busy"] = False
+
+
+def _do_shot(crop, mouse):
+    """工作线程：保存截图 + OCR 识别 + 翻译，悬浮窗附带缩略图。"""
+    # 1) 保存截图（无论 OCR 是否成功都保留图片）
+    saved = ""
+    try:
+        if not os.path.isdir(SHOT_DIR):
+            os.makedirs(SHOT_DIR, exist_ok=True)
+        name = "截图_" + time.strftime("%Y%m%d_%H%M%S") + ".png"
+        path = os.path.join(SHOT_DIR, name)
+        crop.convert("RGB").save(path, "PNG")
+        saved = name
+    except Exception:
+        pass
+
+    # 2) 缩略图（限制大小，避免悬浮窗过大）
+    try:
+        thumb = crop.copy()
+        thumb.thumbnail((480, 150), Image.LANCZOS)
+    except Exception:
+        thumb = None
+
+    # 3) 识别 + 翻译
+    text, out, engine, err = _recognize_translate(crop)
+    footer = ("截图已保存：截图/" + saved) if saved else "截图保存失败"
+    if err:
+        # 没识别到文字，也要把图片和保存结果反馈给用户
+        ui_queue.put(("popup", "截图翻译  %d×%d" % crop.size,
+                      "截图已保存，未识别到可翻译文字", "", None, mouse,
+                      thumb, footer))
+    else:
+        ui_queue.put(("popup", text, out, engine, None, mouse, thumb, footer))
     state["busy"] = False
 
 
@@ -658,7 +856,9 @@ def setup_hotkeys():
     keyboard.add_hotkey(CFG.get("hotkey_select", "ctrl+q"),
                         hotkey_copy_selection, suppress=False)
     keyboard.add_hotkey(CFG.get("hotkey_area", "ctrl+shift+s"),
-                        begin_selection, suppress=False)
+                        lambda: begin_selection("ocr"), suppress=False)
+    keyboard.add_hotkey(CFG.get("hotkey_shot", "ctrl+shift+a"),
+                        lambda: begin_selection("shot"), suppress=False)
     # Esc 全局取消框选（不依赖窗口焦点）
     keyboard.add_hotkey("esc", _esc_handler, suppress=False)
 
@@ -677,7 +877,7 @@ def check_hotkey_conflict(combo, ignore_key=None):
     """检测新热键是否与其他功能热键或常见软件冲突。返回提示串或 None。"""
     combo = str(combo).lower().replace(" ", "")
     # 与另一功能热键重复
-    for key, (_label, _default) in HOTKEY_LABELS.items():
+    for key, (_label, _default, _desc) in HOTKEY_LABELS.items():
         if key == ignore_key:
             continue
         if str(CFG.get(key, "")).lower().replace(" ", "") == combo:
@@ -715,13 +915,22 @@ def setup_tray():
         def on_settings(icon, _):
             open_settings()
 
+        def on_shot(icon, _):
+            ui_queue.put(("begin_shot",))
+
+        def on_shot_dir(icon, _):
+            open_shot_dir()
+
         menu = pystray.Menu(
             item("取词翻译 (" + hotkey_display(CFG.get("hotkey_select", "ctrl+q")) + ")",
                  lambda i, _: hotkey_copy_selection()),
             item("屏幕框选 (" + hotkey_display(CFG.get("hotkey_area", "ctrl+shift+s")) + ")",
-                 lambda i, _: begin_selection()),
+                 lambda i, _: begin_selection("ocr")),
+            item("截图翻译 (" + hotkey_display(CFG.get("hotkey_shot", "ctrl+shift+a")) + ")",
+                 on_shot),
             pystray.Menu.SEPARATOR,
             item("热键设置", on_hotkey_settings),
+            item("打开截图文件夹", on_shot_dir),
             item("高级设置（配置文件夹）", on_settings),
             item("退出", on_exit),
         )
@@ -744,6 +953,16 @@ def open_settings():
         pass
 
 
+def open_shot_dir():
+    """打开截图保存目录。"""
+    try:
+        if not os.path.isdir(SHOT_DIR):
+            os.makedirs(SHOT_DIR, exist_ok=True)
+        os.startfile(SHOT_DIR)
+    except Exception:
+        pass
+
+
 # ---------- 后台工作线程 ----------
 def _worker_loop():
     while state["running"]:
@@ -757,6 +976,8 @@ def _worker_loop():
                 _do_translate(task[1], task[2], task[3])
             elif kind == "ocr":
                 _do_ocr(task[1], task[2])
+            elif kind == "shot":
+                _do_shot(task[1], task[2])
             elif kind == "begin_select":
                 _do_begin_select()
             elif kind == "record":
@@ -765,6 +986,9 @@ def _worker_loop():
             import traceback
             traceback.print_exc()
             state["busy"] = False
+            state["loading"] = None
+            ui_queue.put(("popup", "处理失败", "任务执行出错，请重试", "",
+                          "后台任务异常", get_cursor()))
         finally:
             work_queue.task_done()
 
@@ -779,10 +1003,20 @@ def _drain_ui_queue():
         try:
             kind = task[0]
             if kind == "popup":
-                # (popup, original, translated, engine, error, mouse)
+                # (popup, original, translated, engine, error, mouse[, thumb[, footer]])
+                state["loading"] = None     # 结果到达，结束等待动画
                 state["popup_text"] = task[2] or ""
                 place_popup(task[1], task[2], task[3],
-                            error=task[4], mouse=task[5])
+                            error=task[4], mouse=task[5],
+                            thumbnail=task[6] if len(task) > 6 else None,
+                            footer=task[7] if len(task) > 7 else None)
+            elif kind == "loading":
+                # (loading, original, message, mouse)
+                _ui_start_loading(task[1], task[2], task[3])
+            elif kind == "begin_shot":
+                begin_selection("shot")
+            elif kind == "show_toast":
+                place_toast()
             elif kind == "begin_select_done":
                 # (begin_select_done, shot, dimmed)
                 _ui_begin_select_done(task[1], task[2])
@@ -834,9 +1068,16 @@ def main():
     global _INSTANCE_LOCK
     _INSTANCE_LOCK = _single_instance_lock()
     if _INSTANCE_LOCK is None:
-        # 已有实例在运行：静默退出，避免多开抢占热键。
-        # 写一行日志便于排查（控制台版可见，GUI 版写入 exe 目录）。
+        # 已有实例在运行：给一次限时提示后退出，避免多开抢占热键。
+        # 用 MessageBoxTimeoutW（限时自动关闭），不会像模态对话框那样挂住进程。
         print("屏幕翻译助手已在运行，本次启动已退出（避免热键冲突）。")
+        try:
+            ctypes.windll.user32.MessageBoxTimeoutW(
+                0, "屏幕翻译助手已在运行，无需重复启动。\n"
+                   "如需修改热键，请右键托盘图标选择「热键设置」。",
+                "屏幕翻译助手", 0x40, 0, 3000)
+        except Exception:
+            pass
         try:
             with open(os.path.join(APP_DIR, "translate_instance.log"), "a",
                       encoding="utf-8") as f:
@@ -848,17 +1089,39 @@ def main():
     print("屏幕翻译助手已启动")
     print("  划词翻译: " + CFG.get("hotkey_select"))
     print("  屏幕框选: " + CFG.get("hotkey_area"))
+    print("  截图翻译: " + CFG.get("hotkey_shot", "ctrl+shift+a"))
     # 后台线程处理网络翻译/OCR/截图，主线程只做窗口与消息循环
     for _ in range(WORKER_COUNT):
         threading.Thread(target=_worker_loop, daemon=True).start()
     setup_hotkeys()
-    setup_tray()
+    icon = setup_tray()
+    # 启动可见提示：欢迎卡片（一定显示）+ 托盘气泡（尽力而为）
+    ui_queue.put(("show_toast",))
+    if icon is not None:
+        try:
+            icon.notify("屏幕翻译助手已启动",
+                        "划词 %s · 框选 %s · 截图 %s" % (
+                            hotkey_display(CFG.get("hotkey_select", "ctrl+q")),
+                            hotkey_display(CFG.get("hotkey_area", "ctrl+shift+s")),
+                            hotkey_display(CFG.get("hotkey_shot", "ctrl+shift+a"))))
+        except Exception:
+            pass
     while state["running"]:
         W.pump_messages()
         _drain_ui_queue()
         now = time.time()
+        # 等待动画推进
+        ld = state.get("loading")
+        if ld and now >= ld["next"]:
+            ld["phase"] += 1
+            _render_loading()
+        # 欢迎卡片自动隐藏
+        if state.get("toast_until") and now > state["toast_until"]:
+            if state.get("toast_hwnd"):
+                W.hide_window(state["toast_hwnd"])
+            state["toast_until"] = 0
         hwnd = state.get("popup_hwnd")
-        if (hwnd and not state.get("popup_locked") and
+        if (hwnd and not state.get("popup_locked") and not ld and
                 state.get("popup_until") and now > state["popup_until"]):
             W.hide_window(hwnd)
             state["popup_until"] = 0
