@@ -383,11 +383,12 @@ def place_settings():
 
 def settings_wndproc(hwnd, msg, wp, lp):
     if msg == W.WM_LBUTTONDOWN:
-        # 客户端坐标 = 屏幕坐标 - 窗口位置
-        px = W._loword(lp)
-        py = W._hiword(lp)
+        # lParam 的 lp 不是可靠的客户区坐标：早期代码误把它当屏幕坐标
+        # 又减了一次窗口位置，导致坐标变负、按钮永远点不中。
+        # 直接用实时鼠标屏幕坐标减去面板位置，得到相对面板的客户区坐标。
+        mx, my = get_cursor()
         ox, oy = state.get("settings_pos", (0, 0))
-        cx, cy = px - ox, py - oy
+        cx, cy = mx - ox, my - oy
         for key, (x1, y1, x2, y2) in state.get("settings_buttons", {}).items():
             if x1 <= cx <= x2 and y1 <= cy <= y2:
                 ui_queue.put(("settings_click", key))
@@ -938,6 +939,13 @@ def _do_shot(crop, mouse):
 def _esc_handler():
     if state.get("selecting"):
         cancel_selection()
+        return
+    # 录制热键时按 Esc 由 read_hotkey 捕获并投递取消，这里不重复处理
+    if state.get("recording"):
+        return
+    # 设置面板打开时按 Esc 关闭（分层窗口无键盘焦点，靠全局热键兜底）
+    if state.get("settings_open"):
+        ui_queue.put(("settings_close",))
 
 
 def setup_hotkeys():

@@ -1,8 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+
 a = Analysis(
-    ['../screen_translate.py'],
-    pathex=['..'],
+    [os.path.join(SPECPATH, 'screen_translate.py')],
+    pathex=[SPECPATH],
     binaries=[],
     datas=[],
     hiddenimports=['pyperclip', 'keyboard', 'PIL', 'requests'],
