@@ -12,3 +12,6 @@ translate_config.json
 *.zip
 *.msi
 *.dmg
+
+# 运行时日志
+translate_instance.log

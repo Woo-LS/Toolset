@@ -105,5 +105,9 @@ Write-Output $result.Text
     )
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode("gbk", "replace")[:200])
-    out = r.stdout.decode("gbk", "replace").strip()
-    return out
+    # PowerShell 5.1 重定向输出是 GBK/CP936；统一换行符并剔除控制字符
+    out = r.stdout.decode("gbk", "replace")
+    out = out.replace("\r\n", "\n").replace("\r", "\n")
+    out = "".join(ch for ch in out
+                  if ch == "\n" or ch == "\t" or ord(ch) >= 32)
+    return out.strip()

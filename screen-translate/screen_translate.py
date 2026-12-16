@@ -13,8 +13,19 @@ from ctypes import wintypes
 from PIL import Image, ImageDraw, ImageFont, ImageGrab
 
 import win32_layered as W
-from translator_core import Translator
 import ocr_engine
+# translator_core 依赖 urllib/email 等较重标准库，延迟到首次翻译时导入，
+# 加快程序启动（托盘与热键可更快就绪）。
+Translator = None  # 首次翻译时加载
+
+
+def _get_translator():
+    global Translator, translator
+    if Translator is None:
+        from translator_core import Translator as _T
+        Translator = _T
+        translator = _T()
+    return translator
 
 # 单实例检测专用（带 last_error 支持）
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -57,7 +68,7 @@ def save_config(cfg):
 
 
 CFG = load_config()
-translator = Translator()
+translator = None  # 惰性初始化，首次翻译时由 _get_translator() 创建
 
 # ---------- 线程模型 ----------
 # 关键：所有窗口创建/绘制必须在主线程执行。keyboard 全局热键回调运行在
@@ -131,22 +142,48 @@ COMMON_CONFLICTS = {
 
 
 # ---------- 悬浮窗绘制 ----------
+def clean_text(text):
+    """清洗 OCR/翻译文本：统一换行符、去除控制字符与零宽字符，避免乱码方块。"""
+    s = str(text or "")
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    # 去掉会导致字体渲染成方块/错位的不可见控制字符（换行符除外）
+    out = []
+    for ch in s:
+        o = ord(ch)
+        if ch == "\n" or ch == "\t":
+            out.append(ch)
+        elif o < 32 or o == 127 or 0x200B <= o <= 0x200F or o == 0xFEFF:
+            continue  # \x00 \x0b \x1b 零宽空格/BOM 等
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def wrap_text(draw, text, fnt, max_width):
+    """智能换行：英文/数字按单词边界断行，中文按字符断行，避免把英文单词劈开。"""
+    import re
     lines = []
-    for para in str(text).split("\n"):
+    for para in clean_text(text).split("\n"):
         if not para:
             lines.append("")
             continue
+        # 切成"单词/标点块"与空白，英文按空格断词，中文逐字
+        tokens = re.findall(r"[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*|\s+|[^\sA-Za-z0-9]", para)
         cur = ""
-        for ch in para:
-            trial = cur + ch
+        for tok in tokens:
+            if tok.isspace():
+                # 空格：先暂存，只有当后面还能接上内容时才保留
+                if cur and draw.textlength(cur + tok, font=fnt) <= max_width:
+                    cur += tok
+                continue
+            trial = cur + tok
             if draw.textlength(trial, font=fnt) <= max_width or not cur:
                 cur = trial
             else:
-                lines.append(cur)
-                cur = ch
+                lines.append(cur.rstrip())
+                cur = tok
         if cur:
-            lines.append(cur)
+            lines.append(cur.rstrip())
     return lines
 
 
@@ -455,8 +492,8 @@ def _do_translate(text, source, mouse):
     target = CFG.get("target", "中文")
     try:
         with translator_lock:
-            out, engine = translator.translate(text, target=target, source=source,
-                                               engines=CFG.get("engines"))
+            out, engine = _get_translator().translate(
+                text, target=target, source=source, engines=CFG.get("engines"))
     except Exception as e:
         out, engine = None, str(e)[:60]
     ui_queue.put(("popup", text, out or "", engine, None, mouse))
@@ -613,18 +650,22 @@ def _do_begin_select():
     try:
         shot = ImageGrab.grab().convert("RGB")
         # 不做暗化覆盖：遮罩窗口显示原始画面，框内文字清晰可见。
-        # 预先转成 RGBA 复用，避免每次鼠标移动都做全屏转换。
         base_rgba = shot.convert("RGBA")
-        ui_queue.put(("begin_select_done", shot, base_rgba))
+        # 预生成 BGRA 字节底图：鼠标移动时直接复用，省掉每帧 split/merge/tobytes
+        r, g, b, a = base_rgba.split()
+        bgra = Image.merge("RGBA", (b, g, r, a)).tobytes()
+        ui_queue.put(("begin_select_done", shot, base_rgba, bgra))
     except Exception as e:
         state["selecting"] = False
         ui_queue.put(("popup", "屏幕框选", "截图失败：" + str(e)[:40], "", "error", get_cursor()))
 
 
-def _ui_begin_select_done(shot, dimmed):
+def _ui_begin_select_done(shot, dimmed, bgra=None):
     """主线程：接收截图结果，创建遮罩窗口并首次绘制。"""
     state["base_shot"] = shot
     state["dimmed_base"] = dimmed
+    state["bgra_base"] = bgra
+    state["_last_sel"] = None
     hwnd = state.get("overlay_hwnd")
     if not hwnd:
         hwnd = W.create_layered_window("TransSelectWin", "select",
@@ -690,41 +731,89 @@ def _on_settings_click(key):
     return
 
 
-def draw_overlay():
-    # 复用原始画面底图，只在其副本上画选区边框，避免每次鼠标移动
-    # 都转换/合成整屏 RGBA（1920x1080 下这是主要卡顿来源）。
-    # 关键：不做任何暗化/白色覆盖，框内保持原样，能清楚看到要框选的文字。
-    base = state.get("dimmed_base")
-    if base is None or not state.get("overlay_hwnd"):
+def _draw_bgra_rect(buf, w, h, x1, y1, x2, y2, color, width=1):
+    """在 BGRA bytearray 上画矩形边框（只改边框像素，极快）。color=(B,G,R,A)。"""
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(w - 1, x2), min(h - 1, y2)
+    if x2 < x1 or y2 < y1:
         return
-    img = base.copy()
-    d = ImageDraw.Draw(img)
+    px = bytes(color)
+    for t in range(width):
+        top, bottom, left, right = y1 + t, y2 - t, x1 + t, x2 - t
+        if top > bottom or left > right:
+            break
+        row_len = (right - left + 1) * 4
+        # 上下边
+        if 0 <= top < h:
+            off = (top * w + left) * 4
+            buf[off:off + row_len] = px * (right - left + 1)
+        if 0 <= bottom < h and bottom != top:
+            off = (bottom * w + left) * 4
+            buf[off:off + row_len] = px * (right - left + 1)
+        # 左右边
+        for yy in range(top, bottom + 1):
+            for xx, yy_edge in ((left, left), (right, right)):
+                if 0 <= xx < w:
+                    off = (yy * w + xx) * 4
+                    buf[off:off + 4] = px
+
+
+def draw_overlay():
+    # 高性能框选：底图 BGRA 字节预先生成，每帧只在其副本上画边框，
+    # 不做全屏 PIL copy / split / merge，配合 show_bgra 直接更新 DIB。
+    bgra = state.get("bgra_base")
+    base = state.get("dimmed_base")
+    if (bgra is None or base is None or not state.get("overlay_hwnd")):
+        return
+    w, h = base.size
+    buf = bytearray(bgra)  # 复制一份底图字节（约 8MB，单次 memcpy）
     a = state.get("sel_start")
     b = state.get("sel_end")
     if a and b:
         x1, y1 = min(a[0], b[0]), min(a[1], b[1])
         x2, y2 = max(a[0], b[0]), max(a[1], b[1])
-        # 只画边框，不填充（fill=None），框内是原始画面、文字清晰可见
-        d.rectangle([x1, y1, x2, y2], outline=(107, 91, 255, 255), width=2)
-        d.rectangle([x1, y1, x2, y2], outline=(255, 255, 255, 180), width=1)
+        # 紫色边框（BGRA: B=255,G=91,R=107）+ 白色内框，框内保持原图清晰
+        _draw_bgra_rect(buf, w, h, x1, y1, x2, y2, (255, 91, 107, 255), 2)
+        _draw_bgra_rect(buf, w, h, x1 + 2, y1 + 2, x2 - 2, y2 - 2,
+                        (255, 255, 255, 180), 1)
+        # 尺寸标签用 PIL 画在小图上，再贴回字节缓冲（区域小，开销可忽略）
         label = "%d x %d" % (x2 - x1, y2 - y1)
-        d.rounded_rectangle([x1, max(0, y1 - 30), x1 + 110, y1 - 4],
-                            radius=6, fill=(107, 91, 255, 230))
-        d.text((x1 + 8, max(0, y1 - 26)), label, font=font(14, True),
-               fill=(255, 255, 255, 255))
+        lf = font(14, True)
+        tmp = Image.new("RGBA", (120, 28), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tmp)
+        td.rounded_rectangle([0, 0, 118, 26], radius=6, fill=(107, 91, 255, 230))
+        td.text((8, 4), label, font=lf, fill=(255, 255, 255, 255))
+        r, g, bl, al = tmp.split()
+        label_bgra = Image.merge("RGBA", (bl, g, r, al)).tobytes()
+        lx, ly = max(0, x1), max(0, y1 - 30)
+        for row in range(28):
+            sy = ly + row
+            if 0 <= sy < h:
+                off = (sy * w + lx) * 4
+                seg = label_bgra[row * 120 * 4:(row + 1) * 120 * 4]
+                end = min(off + len(seg), len(buf))
+                buf[off:end] = seg[:end - off]
     else:
         mx, my = get_cursor()
         hint = ("拖拽截取要翻译的画面（自动保存截图）"
                 if state.get("select_mode") == "shot"
                 else "拖拽框选要翻译的文字区域")
-        # 给提示文字加深色底，保证在任何背景上都看得清
         f = font(16, True)
-        tw = d.textlength(hint, font=f)
-        d.rounded_rectangle([mx + 10, my + 12, mx + 20 + tw, my + 42],
-                            radius=6, fill=(20, 20, 50, 200))
-        d.text((mx + 18, my + 18), hint, font=f,
-               fill=(255, 255, 255, 255))
-    W.show_pil(state["overlay_hwnd"], img, 0, 0, alpha=255)
+        tmp = Image.new("RGBA", (600, 32), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tmp)
+        tw = td.textlength(hint, font=f)
+        td.rounded_rectangle([0, 0, int(tw) + 20, 30], radius=6,
+                             fill=(20, 20, 50, 200))
+        td.text((8, 6), hint, font=f, fill=(255, 255, 255, 255))
+        r, g, bl, al = tmp.split()
+        hint_bgra = Image.merge("RGBA", (bl, g, r, al)).tobytes()
+        bw = min(tmp.width, w - mx - 10)
+        bh = min(32, h - my - 12)
+        for row in range(max(0, bh)):
+            off = ((my + 12 + row) * w + mx + 10) * 4
+            seg = hint_bgra[row * tmp.width * 4:row * tmp.width * 4 + bw * 4]
+            buf[off:off + bw * 4] = seg
+    W.show_bgra(state["overlay_hwnd"], bytes(buf), w, h, 0, 0, alpha=255)
 
 
 def select_wndproc(hwnd, msg, wp, lp):
@@ -793,8 +882,8 @@ def _recognize_translate(crop):
     target = CFG.get("target", "中文")
     try:
         with translator_lock:
-            out, engine = translator.translate(text, target=target,
-                                               engines=CFG.get("engines"))
+            out, engine = _get_translator().translate(
+                text, target=target, engines=CFG.get("engines"))
     except Exception as e:
         return text, "", str(e)[:60], None
     return text, out or "", engine, None
@@ -1023,8 +1112,9 @@ def _drain_ui_queue():
             elif kind == "show_toast":
                 place_toast()
             elif kind == "begin_select_done":
-                # (begin_select_done, shot, dimmed)
-                _ui_begin_select_done(task[1], task[2])
+                # (begin_select_done, shot, dimmed, bgra)
+                _ui_begin_select_done(task[1], task[2],
+                                      task[3] if len(task) > 3 else None)
             elif kind == "open_settings":
                 # 打开热键设置面板
                 state["settings_msg"] = ""

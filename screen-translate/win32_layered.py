@@ -243,22 +243,40 @@ def create_layered_window(class_name, title="", ex_style=WS_EX_LAYERED,
     return hwnd
 
 
+# 每个窗口缓存一套 DC/DIB，高频刷新（框选拖拽）时避免反复创建销毁 GDI 对象
+_dc_cache = {}   # hwnd -> dict(mem_dc, hbmp, old, pbits, w, h, buf)
+
+
+def _release_dc_cache(hwnd):
+    entry = _dc_cache.pop(hwnd, None)
+    if not entry:
+        return
+    try:
+        if entry["old"]:
+            gdi32.SelectObject(entry["mem_dc"], entry["old"])
+        if entry["hbmp"]:
+            gdi32.DeleteObject(entry["hbmp"])
+        if entry["mem_dc"]:
+            gdi32.DeleteObject(entry["mem_dc"])
+    except Exception:
+        pass
+
+
 def show_pil(hwnd, img, x, y, alpha=255, activate=False):
     """把 PIL.Image(RGBA) 显示到分层窗口的 (x,y) 屏幕位置。
-    所有 GDI 资源用 try/finally 释放，避免频繁刷新导致 GDI 句柄泄漏。"""
+    同一 hwnd+尺寸复用 DC/DIB，只在像素变化时更新，显著降低高频刷新开销。"""
     img = img.convert("RGBA")
     w, h = img.size
+    # RGBA -> BGRA：用 split/merge；随后写入复用的缓冲区
     r, g, b, a = img.split()
     bgra = Image.merge("RGBA", (b, g, r, a))
     data = bgra.tobytes()
-    data_buf = ctypes.create_string_buffer(data)
 
-    screen_dc = user32.GetDC(0)
-    mem_dc = gdi32.CreateCompatibleDC(screen_dc)
-    hbmp = None
-    old = None
-    ok = False
-    try:
+    entry = _dc_cache.get(hwnd)
+    if entry is None or entry["w"] != w or entry["h"] != h:
+        _release_dc_cache(hwnd)
+        screen_dc = user32.GetDC(0)
+        mem_dc = gdi32.CreateCompatibleDC(screen_dc)
         bi = BITMAPINFO()
         bi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
         bi.bmiHeader.biWidth = w
@@ -269,25 +287,81 @@ def show_pil(hwnd, img, x, y, alpha=255, activate=False):
         pbits = ctypes.c_void_p()
         hbmp = gdi32.CreateDIBSection(screen_dc, ctypes.byref(bi), DIB_RGB_COLORS,
                                       ctypes.byref(pbits), None, 0)
-        if hbmp:
-            old = gdi32.SelectObject(mem_dc, hbmp)
-            kernel32.RtlMoveMemory(pbits, data_buf, len(data))
+        old = gdi32.SelectObject(mem_dc, hbmp) if hbmp else None
+        user32.ReleaseDC(0, screen_dc)
+        entry = {"mem_dc": mem_dc, "hbmp": hbmp, "old": old,
+                 "pbits": pbits, "w": w, "h": h, "buf": None}
+        _dc_cache[hwnd] = entry
+
+    # 复用 ctypes 缓冲区，避免每帧 create_string_buffer 分配内存
+    buf = entry["buf"]
+    if buf is None or len(buf) != len(data):
+        buf = ctypes.create_string_buffer(len(data))
+        entry["buf"] = buf
+    buf.raw = data
+    kernel32.RtlMoveMemory(entry["pbits"], buf, len(data))
+
+    screen_dc = user32.GetDC(0)
+    try:
         pt = wintypes.POINT(x, y)
         size = wintypes.SIZE(w, h)
         src = wintypes.POINT(0, 0)
         blend = BLENDFUNCTION(AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA)
         ok = user32.UpdateLayeredWindow(hwnd, screen_dc, ctypes.byref(pt),
-                                        ctypes.byref(size), mem_dc, ctypes.byref(src),
-                                        0, ctypes.byref(blend), ULW_ALPHA)
+                                        ctypes.byref(size), entry["mem_dc"],
+                                        ctypes.byref(src), 0, ctypes.byref(blend),
+                                        ULW_ALPHA)
     finally:
-        if mem_dc and old:
-            gdi32.SelectObject(mem_dc, old)
-        if hbmp:
-            gdi32.DeleteObject(hbmp)
-        if mem_dc:
-            gdi32.DeleteObject(mem_dc)
-        if screen_dc:
-            user32.ReleaseDC(0, screen_dc)
+        user32.ReleaseDC(0, screen_dc)
+    if not ok:
+        raise ctypes.WinError(ctypes.get_last_error())
+    user32.ShowWindow(hwnd, SW_SHOW)
+    if activate:
+        user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+
+
+def show_bgra(hwnd, data, w, h, x, y, alpha=255, activate=False):
+    """快速通道：直接显示 BGRA 字节数据，跳过 PIL 转换（供高频框选使用）。
+    同样复用 hwnd 缓存的 DC/DIB。data 必须是长度为 w*h*4 的 bytes。"""
+    entry = _dc_cache.get(hwnd)
+    if entry is None or entry["w"] != w or entry["h"] != h:
+        _release_dc_cache(hwnd)
+        screen_dc = user32.GetDC(0)
+        mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+        bi = BITMAPINFO()
+        bi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bi.bmiHeader.biWidth = w
+        bi.bmiHeader.biHeight = -h
+        bi.bmiHeader.biPlanes = 1
+        bi.bmiHeader.biBitCount = 32
+        bi.bmiHeader.biCompression = BI_RGB
+        pbits = ctypes.c_void_p()
+        hbmp = gdi32.CreateDIBSection(screen_dc, ctypes.byref(bi), DIB_RGB_COLORS,
+                                      ctypes.byref(pbits), None, 0)
+        old = gdi32.SelectObject(mem_dc, hbmp) if hbmp else None
+        user32.ReleaseDC(0, screen_dc)
+        entry = {"mem_dc": mem_dc, "hbmp": hbmp, "old": old,
+                 "pbits": pbits, "w": w, "h": h, "buf": None}
+        _dc_cache[hwnd] = entry
+    buf = entry["buf"]
+    if buf is None or len(buf) < len(data):
+        buf = ctypes.create_string_buffer(len(data))
+        entry["buf"] = buf
+    ctypes.memmove(buf, data, len(data))
+    kernel32.RtlMoveMemory(entry["pbits"], buf, len(data))
+    screen_dc = user32.GetDC(0)
+    try:
+        pt = wintypes.POINT(x, y)
+        size = wintypes.SIZE(w, h)
+        src = wintypes.POINT(0, 0)
+        blend = BLENDFUNCTION(AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA)
+        ok = user32.UpdateLayeredWindow(hwnd, screen_dc, ctypes.byref(pt),
+                                        ctypes.byref(size), entry["mem_dc"],
+                                        ctypes.byref(src), 0, ctypes.byref(blend),
+                                        ULW_ALPHA)
+    finally:
+        user32.ReleaseDC(0, screen_dc)
     if not ok:
         raise ctypes.WinError(ctypes.get_last_error())
     user32.ShowWindow(hwnd, SW_SHOW)
