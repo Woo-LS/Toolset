@@ -995,6 +995,14 @@ def check_hotkey_conflict(combo, ignore_key=None):
 
 # ---------- 托盘 ----------
 def make_icon():
+    # 优先使用打包进去的原创图标文件；失败时回退到代码绘制，保证 never None
+    try:
+        base = getattr(sys, "_MEIPASS", APP_DIR)
+        path = os.path.join(base, "_icon_transparent.png")
+        if os.path.exists(path):
+            return Image.open(path).convert("RGBA")
+    except Exception:
+        pass
     img = Image.new("RGBA", (64, 64), (107, 91, 255, 255))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([4, 4, 60, 60], radius=14, fill=(107, 91, 255, 255))

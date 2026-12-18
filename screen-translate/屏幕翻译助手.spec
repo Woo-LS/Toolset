@@ -6,7 +6,7 @@ a = Analysis(
     [os.path.join(SPECPATH, 'screen_translate.py')],
     pathex=[SPECPATH],
     binaries=[],
-    datas=[],
+    datas=[(os.path.join(SPECPATH, '_icon_transparent.png'), '.')],
     hiddenimports=['pyperclip', 'keyboard', 'PIL', 'requests'],
     hookspath=[],
     hooksconfig={},
@@ -36,5 +36,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon=os.path.join(SPECPATH, 'app_icon.ico'),
 )
